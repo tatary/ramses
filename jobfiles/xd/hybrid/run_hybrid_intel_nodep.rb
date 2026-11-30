@@ -70,6 +70,7 @@ def write_script(str, snapnum, new)
         outputfile.print "#SBATCH --hint=nomultithread\n"
     end
     outputfile.print "#SBATCH -o flat-%J.out\n"
+    outputfile.print "#SBATCH --open-mode=append\n"    # a requeued job must not truncate its own log
     #outputfile.print "#SBATCH --mem=461G\n"    # memory per node
     outputfile.print "#SBATCH --mem=115G\n"    # memory per node
     outputfile.print "#SBATCH --time=24:00:00\n"
@@ -113,7 +114,8 @@ def write_script(str, snapnum, new)
     # one running job per directory: run.lock/jobid holds the owner; a lock whose job has left the queue is stale
     outputfile.print 'if ! mkdir run.lock 2>/dev/null; then', "\n"
     outputfile.print '  owner=$(cat run.lock/jobid 2>/dev/null)', "\n"
-    outputfile.print '  if [ -n "$owner" ] && squeue -h -j "$owner" -t RUNNING 2>/dev/null | grep -q .; then', "\n"
+    # owner = this job itself: it was requeued (e.g. cluster maintenance) and runs again with the same job id -> take over
+    outputfile.print '  if [ -n "$owner" ] && [ "$owner" != "$SLURM_JOB_ID" ] && squeue -h -j "$owner" -t RUNNING 2>/dev/null | grep -q .; then', "\n"
     outputfile.print '    echo "job $owner is still running in this directory: exit"; exit 0', "\n"
     outputfile.print '  fi', "\n"
     outputfile.print '  echo "stale lock of job $owner: taking over"', "\n"

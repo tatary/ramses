@@ -9,6 +9,7 @@
 #SBATCH --hint=nomultithread
 #SBATCH --mem=461G
 #SBATCH --time=24:00:00
+#SBATCH --open-mode=append      # requeue されて走り直したとき slurm の出力を上書きしない
 #SBATCH --mail-type=BEGIN,END
 #SBATCH --mail-user=t.t.okamoto@gmail.com
 #
@@ -54,7 +55,8 @@ cd ${SLURM_SUBMIT_DIR}
 # 1 つのディレクトリで走る job は 1 本だけ: run.lock/jobid が持ち主。queue に居ない job の lock は引き継ぐ
 if ! mkdir run.lock 2>/dev/null; then
     owner=$(cat run.lock/jobid 2>/dev/null)
-    if [ -n "$owner" ] && squeue -h -j "$owner" -t RUNNING 2>/dev/null | grep -q .; then
+    # owner = この job 自身: メンテナンス等で requeue されて同じ job id で走り直している → そのまま引き継ぐ
+    if [ -n "$owner" ] && [ "$owner" != "$SLURM_JOB_ID" ] && squeue -h -j "$owner" -t RUNNING 2>/dev/null | grep -q .; then
         echo "job $owner is still running in this directory: exit"; exit 0
     fi
     echo "stale lock of job $owner: taking over"
