@@ -1,6 +1,6 @@
 ! 5e10 Msun (z=12) を 1e12 Msun (z=6) に埋め込んだ MUSIC 初期条件 (5sigmaM5e10 の後継)。箱 12.8556 Mpc/h、初期条件 level 8-13
 ! ks の Pop II 比較ラン C_eps1 (4sigmaM10/pop2_compare/C_eps1/C_eps1.sh = 本番 ngridmax_intel.sh + 局所 Pop II の 5 項目) に
-! 物理をそろえた patch/takashi 用の namelist (2026-11-27)。元は namelist/ks/ngridmax_music.nml。
+! 物理をそろえた patch/takashi 用の namelist (2026-11-27)。元は namelist/ks/ngridmax_music.nml (2026-11-30 に削除、ngridmax_fire3.nml の omega_b=0.0494 版)。
 ! ビルド: bin/Makefile.xd_ks_intel (oneAPI, OPENMP=1; bin_ks/ で組む)。job script: jobfiles/xd/ks/music_M5e10_in_M1e12.sh
 ! (16 ノード、256 ランク x 7 スレッド; ngridmax は flat (1792 ランク、ngridmax=450000、npartmax=2000000) の 7 倍 = 総量は同じ、npartmax は境界粒子に合わせて 3.2e7)。
 ! `!KS` の行は ks の値のままだが patch/takashi に無い項目。`!TO` は takashi 側で意味や名前が違う項目の注記。

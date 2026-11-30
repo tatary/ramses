@@ -868,7 +868,7 @@ Ramses-FG 側の判断 (ユーザー) をそのまま移した。理由は ks �
 
 - `loc_vir` は変数ごと削除した (ユーザーの指示、同じ日; Ramses-FG は読むだけ残している)。**`loc_vir=...` を書いた namelist は
   起動時に止まる** (「Cannot match namelist object name」) ので行を消す。`namelist/ks/` の 3 本 (`l5_14_test.nml`、
-  `ngridmax_fire3.nml`、`ngridmax_music.nml`) からは消してある。
+  `ngridmax_fire3.nml`、`ngridmax_music.nml` (2026-11-30 に削除)) からは消してある。
 - 同時に直したバグ: `ivar_refine > 0` のとき幾何条件が `d` を refinement のスカラーで上書きし、Pop II の div v が中心セルの
   重みにそれを使っていた (面の値がほぼ隣の速度になる)。`dcell = uold(ind_cell,1)` を使い、幾何条件は `d` を上書きしない
   (Pop III と Pop II)。`ivar_refine = 0` のランは変わらない。
