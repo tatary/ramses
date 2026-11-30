@@ -168,7 +168,7 @@ delayed_cooling=.false.
 ! nonlocal_SN=.false.         ! 未移植 (ks 本番でも off)
 pop3_ESN=3d52                  ! pop3_model 1/2 の Pop III SN エネルギー [erg]
 SN_reservoir=.true.            ! SN 熱を冷却半径の球に体積比例で分配し refine 前に反映 (sn_energy_reservoir)
-Ncell_SN_max=8.0d0
+Ncell_SN_max=16.0d0
 E_wind_batch=1d48              ! 若い星の星風エネルギーを 1e48 erg ごとにまとめ、半径 Ncell_wind (既定 4) × dx の球へ入れる (docs/wind_batch.md; SN_reservoir が必要)
 fcool_stop=8d0                 ! 冷却停止タイマー (NVAR の最後の passive scalar = ivar_coolstop; NPSCAL=3)
 ! sink_mass_min_pop3BH / sink_mass_min_pop2BH / smbh / bhpop3 は takashi では &SINK_PARAMS (下)
