@@ -69,6 +69,7 @@ omega_b=0.0494                 ! MUSIC 初期条件用 (ngridmax_fire3.nml は k
 &AMR_PARAMS
 levelmin=8
 levelmax=23
+nlevel_collapse=23             ! = levelmax (levelmax を変えたらこれも変える): cooling による細分化の赤方偏移制限 (flag_utils) を無効にする。既定 3 では level 16 以上が a で封じられる
 nexpand=50*1
 ngridmax=2800000               ! ランクあたり (flat の 7 倍)
 npartmax=32000000              ! ランクあたり。境界粒子 (level 8 だけで 1.67e7) が 1 ランクに集まっても入る大きさ
