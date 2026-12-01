@@ -171,6 +171,11 @@ subroutine read_params
     write(*,*)'           (c) CEA 1999-2007, UZH 2008-2021, PU 2022           '
     write(*,*)' '
     write(*,'(" Working with nproc = ",I5," for ndim = ",I1)')ncpu,ndim
+    ! OpenMP build: threads per rank (OMP_NUM_THREADS as seen by rank 1)
+!$  block
+!$    integer,external::omp_get_max_threads
+!$    write(*,'(" OpenMP threads per rank = ",I3)')omp_get_max_threads()
+!$  end block
     ! Check nvar is not too small
 #ifdef SOLVERhydro
     write(*,'(" Using solver = hydro with nvar = ",I2)')nvar
