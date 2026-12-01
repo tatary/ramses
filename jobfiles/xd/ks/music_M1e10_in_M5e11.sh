@@ -102,7 +102,9 @@ date 2>&1 | tee -a $STDOUT
 sync
 
 # --cpus-per-task と --hint は header から srun に確実には引き継がれないので繰り返す
-srun --cpus-per-task=$NTHREADS --hint=nomultithread --cpu-bind=cores ./$RAMSES $NMLFILE 2>&1 | tee -a $STDOUT
+# RAMSES の出力は $STDOUT だけに書く (slurm-<jobid>.out には job script 自身と Slurm の出力だけが残る)
+echo "RAMSES output: $STDOUT"
+srun --cpus-per-task=$NTHREADS --hint=nomultithread --cpu-bind=cores ./$RAMSES $NMLFILE >> $STDOUT 2>&1
 date 2>&1 | tee -a $STDOUT
 # restart_from は、この job が output_restart/ を書き終えたら役目を終える (次からは nrestart=-1)
 if [ -f restart_from ] && [ -d output_restart ] && [ output_restart -nt restart_from ]; then
