@@ -936,6 +936,19 @@ Pop III が 846 → 2 個に減るのは、極大の判定が `loc_vir > 0` の�
 - 古い `~/work7/rare_peak/music_*/ngridmax_intel.sh` と `ics_ramses/ngridmax_music.nml` (2026-11-14、flat) は使わない
   (削除済みの `loc_vir` が残っていて読めない)。
 
+### イベントログ `stars_*.out` の追加の列と Pop III の直接崩壊 (2026-12-01)
+
+本番 namelist は `sf_log_properties=.true.` (`&SF_PARAMS`)。ks の `logSN` / `logStarFormation` にあって `stars_*.out` に無かったものを
+`sf_fg=.true.` のときだけ行末に足した (`sf_log.f90` の `sf_log_write_time`; `sf_fg=.false.` の列は変更なし):
+`nstep_coarse  nstep  aexp  E_SN[erg]  Mejecta[Msun]  age[Myr]` (星形成の行は後ろ 3 つが 0)。セルの状態 `u1..` はコード単位
+(supercomoving) なので、物理量に直すには同じ行の `aexp` を使う。Pop III が SN のエネルギーなしで BH になる場合
+(pop3_model 1/2 の 300 Msun 超、Wise+2012 の式で E = 0 になる 40-140 Msun と 260 Msun 超) は熱を入れないので行が出て
+いなかった。event=2 (family 3) として書く。ks の `logSN` にあって無いままのもの: SN の前駆星質量 (event=0 の行の `mp` から
+引ける)、放出物の金属量 (stdout の `** POPIII SN ... **` にはある)。`logStarFormation` の `dt`、`tstar`、`mcell` も無い
+(`mcell` は `u1` と `ilevel` から出せる)。`logSFC` 相当は無く、SFC の印は stdout の `** SFC marker **` と ugvtk 出力だけ。
+確認: `tests/dice_rt_fg.nml` 相当 (Zpop3=10、14 step、4 ランク) で pop3_model=1 (SN 2 個、event=1、E=1e50、Mej=20)、
+2 (1000 Msun の直接崩壊、event=2)、3 (100 Msun、E=0、event=2) の 3 通り。hydro/part/grav/rt/amr の 80 ファイルは変更前と bit 一致。
+
 ### 移植 3 件 (既定値では変更前と bit 一致)
 
 C_eps1 の namelist で `!KS` のまま残っていた項目のうち、結果に効くものを入れた。

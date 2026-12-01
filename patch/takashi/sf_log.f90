@@ -5,11 +5,13 @@
 ! written directly by the rank that creates the particle (no collective
 ! communication). The columns are those of the upstream sf_log_properties
 ! (event, id, ilevel, mp, xp, vp, u1..u_nvar, tag) plus the particle family
-! (merge_ks: the FG star formation needs to tell Pop II / Pop III / SFC apart).
+! (merge_ks: the FG star formation needs to tell Pop II / Pop III / SFC apart)
+! and, with sf_fg, nstep_coarse, nstep, aexp, E_SN, Mejecta, age (sf_log_write_time).
 ! A restart rewinds the file from the output_restart snapshot (init_amr).
 !
 ! Used by star_formation (sf_fg=.false.), star_formation_fg (sf_fg=.true.)
-! and feedback (SN events, event=1, which it still writes itself).
+! and feedback (SN events, event=1, and Pop III direct collapse without SN energy,
+! event=2, which it still writes itself).
 !################################################################
 module sf_log
   implicit none
@@ -77,6 +79,7 @@ contains
       enddo
       write(ilun,'(A5)',advance='no') 'tag  '
       write(ilun,'(A8)',advance='no') 'family  '
+      if(sf_fg) write(ilun,'(A)',advance='no') 'nstep_coarse  nstep  aexp  E_SN[erg]  Mejecta[Msun]  age[Myr]  '
       write(ilun,'(A1)') ' '
       ifout_stars_log = ifout-1
     else
@@ -174,6 +177,25 @@ contains
     endif
     write(ilun,'(I10)',advance='no') typep(ipart)%tag
     write(ilun,'(I10)',advance='no') typep(ipart)%family
+    call sf_log_write_time(ilun,0d0,0d0,0d0)
     write(ilun,'(A1)') ' '
   end subroutine sf_log_write_star
+
+  !----------------------------------------------------------------------
+  ! sf_fg only (the columns of the DICE runs stay as they were): time stamp
+  ! of the event (coarse step, fine step, aexp) and, for the SN lines of
+  ! feedback, the SN energy [erg], the ejected mass [Msun] and the age of
+  ! the particle [Myr] (zero on the star formation lines). The cell state
+  ! u1.. is in code (supercomoving) units, so aexp is needed to convert it.
+  ! These are what the logSN / logStarFormation files of patch/ks had and
+  ! the line lacked.
+  !----------------------------------------------------------------------
+  subroutine sf_log_write_time(ilun,e_sn_erg,mej_msun,age_myr)
+    use amr_commons
+    implicit none
+    integer,intent(in)::ilun
+    real(dp),intent(in)::e_sn_erg,mej_msun,age_myr
+    if(.not.sf_fg)return
+    write(ilun,'(2I12,4E24.12)',advance='no') nstep_coarse,nstep,aexp,e_sn_erg,mej_msun,age_myr
+  end subroutine sf_log_write_time
 end module sf_log

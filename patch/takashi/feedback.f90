@@ -316,6 +316,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
   use hydro_commons
   use random
   use chemical_yields
+  use sf_log, only: sf_log_write_time
   use wind_batch, only: wind_cum_energy
   use cooling_module, only: Y
   use constants, only: M_sun, Myr2sec, Gyr2sec, pc2cm
@@ -363,7 +364,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
   integer ,dimension(1:ncpu,1:IRandNumSize)::allseed
   ! FG feedback (merge_ks)
   real(dp),dimension(1:nvector),save::pending_heat,e_sn_part   ! SN heat kept for the reservoir; pure SN energy per particle
-  logical,dimension(1:nvector),save::pop3_sn
+  logical,dimension(1:nvector),save::pop3_sn,pop3_dc
   real(dp)::e_sn,e_sn_erg,mprog,mHe,mrem,mmet,t_hne,t0_3,rho_1,ekk_1,eth_1,T2_1,cs_1
   real(dp),external::cal_mrem,cal_mmet,cal_tpop3
 #ifdef SOLVERmhd
@@ -538,7 +539,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
      ethermal(j)=0d0
   end do
 
-  pending_heat(1:np)=0d0; e_sn_part(1:np)=0d0; pop3_sn(1:np)=.false.
+  pending_heat(1:np)=0d0; e_sn_part(1:np)=0d0; pop3_sn(1:np)=.false.; pop3_dc(1:np)=.false.
   ! Compute stellar mass loss and thermal feedback due to supernovae
   if(f_w==0)then
      do j=1,np
@@ -561,7 +562,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
         if(birth_time.lt.(current_time-t0_3).and.birth_time.ge.(current_time-t0_3-dteff(j)))then
            if((pop3_model==1.or.pop3_model==2).and.mp(ind_part(j))*scale_Msol>3d2)then
               ! the 1000 Msun star of pop3_model=2 collapses directly: no SN
-              typep(ind_part(j))%family=FAM_BH
+              pop3_sn(j)=.true.; pop3_dc(j)=.true.   ! family -> BH after the log line below (event 2)
               write(*,'(A,3I8,1PE12.4,A,1P3E16.8)')"** POPIII direct collapse BH formation ** myid, ilevel, idp, M [Msun]: ",&
                    & myid,ilevel,idp(ind_part(j)),mp(ind_part(j))*scale_Msol,", pos: ",xp(ind_part(j),1:3)
            else
@@ -588,6 +589,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
               if(metal) mzloss(j)=mmet/scale_Msol/vol_loc(j)
               mp(ind_part(j))=mp(ind_part(j))-mejecta
               pop3_sn(j)=.true.   ! family -> BH after the log line below
+              pop3_dc(j)=(e_sn_erg<=0d0)   ! direct collapse without SN energy: logged as event 2
               write(*,'(A,/,3I8,5(1PE12.4),/,A,1P3E16.8)')&
                    & "** POPIII SN explosion or direct collapse ** myid, ilevel, idp, Mprog[Msun], Mejecta[Msun], E_SN[erg], Zej, t_age[Myr]: ",&
                    & myid,ilevel,idp(ind_part(j)),mprog,mejecta*scale_Msol,e_sn_erg,mmet/max(mejecta*scale_Msol,1d-100),t_age_Gyr*1d3,&
@@ -719,8 +721,14 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
 ! Modified by Mizuki Ono (2026/10/28)
 ! Record log (sf_log_properties) before MHD loop injection (grid update).
 !------------------------------------------------------------------------
-         if(sf_log_properties .and. (ethermal(j) .gt. (1.01*dE_winds/vol_loc(j)))) then
-            write(ilun,'(I10)',advance='no') 1
+         ! event 1 = SN (Pop II, Pop III); event 2 = Pop III direct collapse to a BH without SN energy
+         ! (no heat is injected, so the SN condition never holds; written with family 3 like a Pop III SN).
+         if(sf_log_properties .and. ((ethermal(j) .gt. (1.01*dE_winds/vol_loc(j))) .or. pop3_dc(j))) then
+            if(ethermal(j) .gt. (1.01*dE_winds/vol_loc(j)))then
+               write(ilun,'(I10)',advance='no') 1
+            else
+               write(ilun,'(I10)',advance='no') 2
+            endif
             write(ilun,'(2I10,E24.12)',advance='no') idp(ind_part(j)),ilevel,mp(ind_part(j))
             do idim=1,ndim
                write(ilun,'(E24.12)',advance='no') xp(ind_part(j),idim)
@@ -754,6 +762,9 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
             enddo
                write(ilun,'(I10)',advance='no') typep(ind_part(j))%tag
                write(ilun,'(I10)',advance='no') typep(ind_part(j))%family
+               ! sf_fg: time stamp, pure SN energy [erg], ejected mass [Msun] (winds included for Pop II), age [Myr]
+               call sf_log_write_time(ilun,e_sn_part(j)*scale_mcgs*scale_v**2, &
+                    & mloss(j)*vol_loc(j)*scale_Msol,t_age_Gyr*1d3)
                write(ilun,'(A1)') ' '
          endif
          if(pop3_sn(j)) typep(ind_part(j))%family=FAM_BH   ! FG: Pop III remnant (ks: BH, later a sink with bhpop3)
