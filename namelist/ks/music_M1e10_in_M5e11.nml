@@ -119,6 +119,7 @@ g_star=1.3333333
 T2_star=0.0d0
 n_star=-1                      ! sf_fg では pop2_njeans>0 のとき未使用 (ks と同じ -1)
 m_star=1d2                     ! sf_fg では Pop II 粒子の質量 [Msun] (ks と同じ)
+sf_log_properties=.true.        ! 星形成と SN のイベントを 1 個ごとに output_XXXXX/stars_XXXXX.outNNNNN (rank ごと) へ書く
 pop2_peak_only=.false.         ! C_eps1
 pop2_njeans=4d0
 Tpop2=1d4
