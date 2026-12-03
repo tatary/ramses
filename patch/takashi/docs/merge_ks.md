@@ -560,12 +560,13 @@ ks のブロックを切り出して変換) で `patch/takashi/output_analysis.f
   `_100kyr`、`_2500kyr`)。(3)(4) は `amr_step` から毎 level 呼ぶ
   `output_analysis_data` が最も細かい level でだけ動かす (ks と同じ位置: levelmin の出力ブロックの直後)。
 - **(4) の質量による制限 `SFC_age_output_minmass` [Msun] (2026-12-03、既定 0 = 全部)**: 形成時の雲の質量がこれ以上の SFC / 印だけ
-  年齢出力を出す (形成時の入れ子は変わらない: SFC は `SFC_output_minmass`、印は全部)。質量は SFC の質量 (境界は
+  年齢出力を出す。形成時の入れ子は SFC も印も `SFC_output_minmass` で決まる (負なら全部; 印は 2026-12-03 の 2 つ目の変更から。それまで印は質量によらず全部出ていた)。質量は SFC の質量 (境界は
   `SFC_nH_min`, `SFC_f_nH_min`, `SFC_rsize_min_pc`)。印は雲を切り出さないので、`create_SFC_markers` が同じ殻から同じ境界で
   半径と質量だけを測る (`SFC_cloud_from_shells`; ガスは削らない。`logSFC` の `R_cloud`, `M_cloud` は Pop III の雲の定義のままで別の値)。
   値は FAM_SFC 粒子の `mp0` に入れる (`mp` は 0 のまま; `mp0` を読む feedback / rt_spectra は星と Pop III だけを見る) ので
   `INIT_STELLAR_MASS` のビルドが要る (無いビルドで正の値を指定すると起動時に止まる)。この変更より前に書いた restart の
-  SFC / 印は `mp0 = 0` なので、制限を入れると年齢出力が出ない。stdout: `** SFC marker SFC mass **  idp, R_SFC, M_SFC, age outputs`。
+  SFC / 印は `mp0 = 0` なので、制限を入れると年齢出力が出ない。stdout: `** SFC marker SFC mass **  idp, R_SFC, M_SFC, formation nest, age outputs`。
+  `SFC_age_output_minmass < SFC_output_minmass` だと、その間の質量の印は形成時の入れ子が無く年齢出力だけになる。
 - **主スイッチ `ugvtk` (`&OUTPUT_PARAMS`、既定 .false.、TO ADDED)**: ks には無く常に有効だったが、既定だと Pop III 1 個ごとに
   数十 MB 書くので takashi では明示的に on にする。`idp_ugvtk`, `NI_ugvtk`, `SFC_output_at_given_age`, `p3_output_minmass`,
   `SFC_output_minmass`, `SFC_age_output_minmass` も `&OUTPUT_PARAMS` で読む (`*_minmass` の 3 つは `&SF_PARAMS` にもある; 同じ変数を 2 つの namelist 群に入れるのは可)。

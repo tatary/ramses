@@ -4712,12 +4712,15 @@ contains
       MomRshell=MomRsh(1:Nrbin,1:SFC_n_tot))
 
     do iSFC = 1, SFC_n_tot
-      call output_around_SFC(nstar_tot+1, SFC_pos_glob(1:3,iSFC), use_current_ufront=.true.)  !formation nest, as for an SFC (file name: idp of the marker created just below)
-      nstar_tot = nstar_tot + 1
       ! TO ADDED 2026-12-03: radius and mass with the boundary of an SFC (SFC_nH_min, SFC_f_nH_min, SFC_rsize_min_pc;
-      ! no cropping). The mass goes to mp0 of the marker and selects the age outputs (SFC_age_output_minmass).
+      ! no cropping). The mass goes to mp0 of the marker and selects the age outputs (SFC_age_output_minmass)
+      ! and, as for an SFC, the formation nest (SFC_output_minmass; before this every marker got one).
       call SFC_cloud_from_shells(Nrbin, rbin, Nsh(1:Nrbin,iSFC), Msh(1:Nrbin,iSFC), Vsh(1:Nrbin,iSFC), scale_nH, &
         ir_SFC, R_SFC, M_SFC)
+      if (SFC_output_minmass < 0 .or. M_SFC*scale_msun >= SFC_output_minmass) then
+        call output_around_SFC(nstar_tot+1, SFC_pos_glob(1:3,iSFC), use_current_ufront=.true.)  !formation nest, as for an SFC (file name: idp of the marker created just below)
+      end if
+      nstar_tot = nstar_tot + 1
       pos1(1:3) = SFC_pos_glob(1:3,iSFC)
       call get_active_cell_index_highest_level(pos1(1:3),cell_levl1,cell_index1)
       if (cell_index1 >= 0) then           !the cpu with the active grid containing the position
@@ -4753,8 +4756,9 @@ contains
         print '(A,I5,A,I5,A,I10,A,1P3E20.12,A,I2)', '** SFC marker **  iSFC/nSFC: ', iSFC, '/', SFC_n_tot, &
           ', idp = ', nstar_tot, ', pos = ', SFC_pos_glob(1:3,iSFC), ', kind = ', SFC_kind_glob(iSFC)
         ! TO ADDED 2026-12-03
-        print '(A,I10,2(A,1PE11.3),A,L2)', '** SFC marker SFC mass **  idp = ', nstar_tot, &
+        print '(A,I10,2(A,1PE11.3),2(A,L2))', '** SFC marker SFC mass **  idp = ', nstar_tot, &
           ', R_SFC [pc] = ', R_SFC*scale_pc, ', M_SFC [Msun] = ', M_SFC*scale_msun, &
+          ', formation nest = ', (SFC_output_minmass < 0 .or. M_SFC*scale_msun >= SFC_output_minmass), &
           ', age outputs = ', (SFC_output_at_given_age .and. M_SFC*scale_msun >= SFC_age_output_minmass)
       end if
 

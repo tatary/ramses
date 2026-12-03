@@ -304,7 +304,7 @@ module amr_parameters
   real(dp) :: SFC_rsize_min_pc = 1d0 !minimum size for SFC (pc)
   logical :: SFC_flg_thin = .false. !let photons freely escape from active SFC (cooling side; not ported yet)
   real(dp) :: SFC_t_life = 1d1 !life time of active SFC in Myr
-  real(dp) :: SFC_output_minmass = 0d0 !ugvtk output around a new SFC only above this mass [Msun] (<=0: all)
+  real(dp) :: SFC_output_minmass = 0d0 !ugvtk output around a new SFC only above this mass [Msun] (<=0: all). TO MODIFIED 2026-12-03: also for an SFC marker (mass by the same cut)
   ! TO ADDED 2026-12-03: age outputs (SFC_output_at_given_age) only around an SFC / SFC marker whose cloud mass at
   ! formation is at least this [Msun] (<=0: all). The mass is the SFC mass (boundary by SFC_nH_min, SFC_f_nH_min,
   ! SFC_rsize_min_pc); for a marker the same boundary is applied without cropping. It is kept in mp0 of the

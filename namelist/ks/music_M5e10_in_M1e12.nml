@@ -53,10 +53,10 @@ ugvtk=.true.                   ! ugvtk 出力の主スイッチ (takashi で追�
 idp_ugvtk=-1
 NI_ugvtk=64
 p3_output_minmass=5d3
-SFC_output_minmass=1d5
+SFC_output_minmass=5d3          ! 形成時の入れ子は形成時の雲の質量がこれ以上 [Msun] の SFC / 印だけ (負なら全部)
 SFC_output_at_given_age=.true.  ! C_eps1: SFC / 印の周りの入れ子を年齢 SFC_tout_Myr で出力
 SFC_tout_Myr=0.1,1.0,5.0,10.0   ! 出力する年齢 [Myr] (最大 20 個; 既定値は 0.1, 1, 3, 5, 10)
-SFC_age_output_minmass=5d4      ! 年齢出力は形成時の雲の質量 (SFC と同じ切り方; 印の mp0) がこれ以上 [Msun] の印だけ。形成時の入れ子は全部の印に出る
+SFC_age_output_minmass=5d4      ! 年齢出力は形成時の雲の質量 (SFC と同じ切り方; 印の mp0) がこれ以上 [Msun] の印だけ
 /
 &INIT_PARAMS
 filetype='grafic'
