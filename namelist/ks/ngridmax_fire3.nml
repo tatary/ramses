@@ -119,19 +119,19 @@ pop2_njeans=4d0
 Tpop2=1d4
 pop2_model=4                   ! SFC 星形成
 pop3_model=6
-!KS BH_model=2                 ! sink (bhpop3) の段階
+!KS BH_model=2                 ! ks では &SF_PARAMS にある。takashi では &SINK_PARAMS で読む (移植済み、下で指定)
 Zpop3=1d-5
 dpop3=-1
 mpop3max=100
 mpop3_SNprog=-1d0
 pop3_dist_min_pc=0.1
-!KS pop2_SN_model='fixed'      ! フィードバックの段階
+!KS pop2_SN_model='fixed'      ! 移植しない: Pop II の SN は takashi の feedbk + FIRE-3 yields (ks でも fire3_yields=.true. では使わない)
 !KS pop2_no_delay_stochastic_SN=.false.
 nonlocal_depletion=.true.
-!KS flg_thin_star_cell=.false. ! RT/cooling の段階
+!KS flg_thin_star_cell=.false. ! 未移植 (ks 本番でもオフ)
 !KS tage_thin_star_cell=-1d1
 pop2_H2depSF=.false.
-!KS pop2_sESN=1d50             ! フィードバックの段階
+!KS pop2_sESN=1d50             ! 移植しない: pop2_SN_model と同じ理由
 !KS pop2_SN_prob=-1d0
 SFC_dist_min_pc=1d2
 SFC_nH_min=1d2
@@ -146,11 +146,11 @@ SFC_rsize_min_pc=1d0
 SFC_flg_thin=.false.           ! 値は読むが cooling 側 (collect_active_SFC の遮蔽解除) は未移植
 SFC_t_life=1d1
 nH_postSF=-1d2
-!KS nHmax_preSN=-1             ! フィードバックの段階
+!KS nHmax_preSN=-1             ! 未移植 (ks 本番でも無効 = -1)
 star_by_star=.false.
 sbs_imf_name='Chabrier'
 sbs_Mmin=1d0
-!KS fJeans_cool=-1d0           ! cooling の段階
+!KS fJeans_cool=-1d0           ! 未移植 (ks 本番でも無効 = -1)
 /
 &FEEDBACK_PARAMS
 eta_sn=0.1
