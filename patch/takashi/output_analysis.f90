@@ -90,6 +90,7 @@ CONTAINS
     !TO MODIFIED: this output is done for every SFC regardless of SFC_output_minmass and is
     ! by far the most expensive ugvtk output, so it is now guarded by SFC_output_at_given_age
     ! (default .false.). SFC_output_minmass controls the output at the SFC formation only.
+    ! TO ADDED 2026-12-03: SFC_age_output_minmass limits the age outputs to the SFCs / markers above that mass.
     if(SFC_output_at_given_age .and. sf_fg) then
       call output_around_SFC_at_given_age(dtnew(ilevel))
     end if
@@ -626,6 +627,7 @@ CONTAINS
     use amr_commons
     use pm_commons
     use hydro_commons
+    use constants, only: M_sun   ! TO ADDED 2026-12-03
 
 
     real(dp), intent(IN) :: dt
@@ -687,6 +689,12 @@ CONTAINS
       SFCoutput_n_loc = 0
       do i=1,npartmax ! find particles in each cpu
         if(.not. (is_SFC(typep(i)) .or. is_PSC(typep(i)))) cycle !consider only SFC/PSC
+#ifdef INIT_STELLAR_MASS
+        ! TO ADDED 2026-12-03: only the clouds that were massive at formation (mp0 = SFC mass; marker: the same cut)
+        if (SFC_age_output_minmass > 0d0) then
+          if (mp0(i)*scale_d*scale_l**3/M_sun < SFC_age_output_minmass) cycle
+        end if
+#endif
         birth_time=tp(i)
 
         ! !--------------- KS DEBUG ------------!

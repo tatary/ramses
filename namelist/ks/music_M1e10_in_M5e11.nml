@@ -56,6 +56,7 @@ p3_output_minmass=5d3
 SFC_output_minmass=1d5
 SFC_output_at_given_age=.true.  ! C_eps1: SFC / 印の周りの入れ子を年齢 SFC_tout_Myr で出力
 SFC_tout_Myr=0.1,1.0,5.0,10.0   ! 出力する年齢 [Myr] (最大 20 個; 既定値は 0.1, 1, 3, 5, 10)
+SFC_age_output_minmass=5d4      ! 年齢出力は形成時の雲の質量 (SFC と同じ切り方; 印の mp0) がこれ以上 [Msun] の印だけ。形成時の入れ子は全部の印に出る
 /
 &INIT_PARAMS
 filetype='grafic'
@@ -140,7 +141,7 @@ nonlocal_depletion=.true.
 pop2_H2depSF=.false.
 !KS pop2_sESN=1d50             ! フィードバックの段階
 !KS pop2_SN_prob=-1d0
-SFC_dist_min_pc=1d2
+SFC_dist_min_pc=5d0            ! 活動中の印 (SFC_t_life の間) から 5 pc 以内には新しい印を立てない (2026-12-03; 以前は 100 pc。同じ雲の中の数-十数 pc 離れた塊にも立てる)
 SFC_nH_min=1d2
 SFC_f_nH_min=1d-2
 SFC_fate='crop'

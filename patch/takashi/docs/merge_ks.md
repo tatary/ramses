@@ -555,12 +555,20 @@ ks のブロックを切り出して変換) で `patch/takashi/output_analysis.f
 - 経路: (1) SFC 形成時 `output_around_SFC` (`star_formation_fg`、`SFC_output_minmass`)、(2) Pop III 形成時 `output_around_star`
   (`p3_output_minmass`)、(3) `idp_ugvtk` の星の形成時と年齢ごと (1 kyr … 300 Myr の 33 点、`output_around_star_at_given_age`)、
   (4) 全 SFC / SFC marker の年齢ごと (`SFC_output_at_given_age`、重い; 年齢は `&OUTPUT_PARAMS` の `SFC_tout_Myr` [Myr]、最大 20 個、
-  既定 0.1/1/3/5/10 = ks の固定リスト、2026-11-27 に namelist 化。接尾辞は値から作る: 整数 Myr は `_3Myr`、それ以外は kyr に丸めて
+  既定 0.1/1/3/5/10 = ks の固定リスト、2026-11-27 に namelist 化。2026-12-03: 既定値は namelist に 1 つも無いときだけ入る
+  (以前は配列の初期値だったので、5 個より少なく書くと後ろの既定値が残った: 4 個書くと 5 番目の 10 Myr が残り 10 Myr が 2 回出ていた)。接尾辞は値から作る: 整数 Myr は `_3Myr`、それ以外は kyr に丸めて
   `_100kyr`、`_2500kyr`)。(3)(4) は `amr_step` から毎 level 呼ぶ
   `output_analysis_data` が最も細かい level でだけ動かす (ks と同じ位置: levelmin の出力ブロックの直後)。
+- **(4) の質量による制限 `SFC_age_output_minmass` [Msun] (2026-12-03、既定 0 = 全部)**: 形成時の雲の質量がこれ以上の SFC / 印だけ
+  年齢出力を出す (形成時の入れ子は変わらない: SFC は `SFC_output_minmass`、印は全部)。質量は SFC の質量 (境界は
+  `SFC_nH_min`, `SFC_f_nH_min`, `SFC_rsize_min_pc`)。印は雲を切り出さないので、`create_SFC_markers` が同じ殻から同じ境界で
+  半径と質量だけを測る (`SFC_cloud_from_shells`; ガスは削らない。`logSFC` の `R_cloud`, `M_cloud` は Pop III の雲の定義のままで別の値)。
+  値は FAM_SFC 粒子の `mp0` に入れる (`mp` は 0 のまま; `mp0` を読む feedback / rt_spectra は星と Pop III だけを見る) ので
+  `INIT_STELLAR_MASS` のビルドが要る (無いビルドで正の値を指定すると起動時に止まる)。この変更より前に書いた restart の
+  SFC / 印は `mp0 = 0` なので、制限を入れると年齢出力が出ない。stdout: `** SFC marker SFC mass **  idp, R_SFC, M_SFC, age outputs`。
 - **主スイッチ `ugvtk` (`&OUTPUT_PARAMS`、既定 .false.、TO ADDED)**: ks には無く常に有効だったが、既定だと Pop III 1 個ごとに
   数十 MB 書くので takashi では明示的に on にする。`idp_ugvtk`, `NI_ugvtk`, `SFC_output_at_given_age`, `p3_output_minmass`,
-  `SFC_output_minmass` も `&OUTPUT_PARAMS` で読む (後の 2 つは `&SF_PARAMS` にもある; 同じ変数を 2 つの namelist 群に入れるのは可)。
+  `SFC_output_minmass`, `SFC_age_output_minmass` も `&OUTPUT_PARAMS` で読む (`*_minmass` の 3 つは `&SF_PARAMS` にもある; 同じ変数を 2 つの namelist 群に入れるのは可)。
 - `phi_sync_for_output` (ks: poisson_commons + interpol_phi + amr_step + refine_utils): 各 level の最初の subcycle で phi を保存し、
   出力の重力ポテンシャルを level 間で同じ時刻に揃える。この module の配列にして `ugvtk` のときだけ確保、`amr_step`
   (フラグ `flg_phi_sync_for_output` と `save_phi_sync_for_output`) と `refine_utils` (新 grid は父の値、消す grid は 0) にフック。

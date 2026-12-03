@@ -288,7 +288,9 @@ module amr_parameters
   ! TO ADDED 2026-11-27: the ages of that output [Myr] (&OUTPUT_PARAMS; ks: fixed list 0.1, 1, 3, 5, 10). Entries <= 0 are unused.
   ! The file suffix is made from the value: _3Myr for whole Myr, otherwise _100kyr (rounded to 1 kyr)
   integer,parameter :: SFC_Ntout_max = 20
-  real(dp),dimension(1:SFC_Ntout_max) :: SFC_tout_Myr = reshape((/1d-1,1d0,3d0,5d0,1d1/),(/SFC_Ntout_max/),pad=(/-1d0/))
+  ! TO MODIFIED 2026-12-03: all unused here; read_params puts the default list in when the namelist gives none. With the
+  ! defaults stored here a shorter list in the namelist kept the trailing defaults (4 values -> the fifth, 10, stayed).
+  real(dp),dimension(1:SFC_Ntout_max) :: SFC_tout_Myr = -1d0
   ! SFC (star-forming cloud) model, pop2_model = 4/5
   real(dp) :: SFC_dist_min_pc = 1d2 !minimum distance for simulataneous SFC formation (pc)
   real(dp) :: SFC_nH_min = -1d3 !minimum (outer-boundary) density for SFC (cm-3)
@@ -303,6 +305,11 @@ module amr_parameters
   logical :: SFC_flg_thin = .false. !let photons freely escape from active SFC (cooling side; not ported yet)
   real(dp) :: SFC_t_life = 1d1 !life time of active SFC in Myr
   real(dp) :: SFC_output_minmass = 0d0 !ugvtk output around a new SFC only above this mass [Msun] (<=0: all)
+  ! TO ADDED 2026-12-03: age outputs (SFC_output_at_given_age) only around an SFC / SFC marker whose cloud mass at
+  ! formation is at least this [Msun] (<=0: all). The mass is the SFC mass (boundary by SFC_nH_min, SFC_f_nH_min,
+  ! SFC_rsize_min_pc); for a marker the same boundary is applied without cropping. It is kept in mp0 of the
+  ! FAM_SFC particle, so the build needs INIT_STELLAR_MASS; particles of a restart written before this have mp0 = 0.
+  real(dp) :: SFC_age_output_minmass = 0d0
   ! star-by-star (pop2_model = 5) IMF
   logical :: star_by_star = .false. ! use star-by-star feedback models (for radiation and SN)
   character(len=16) :: sbs_imf_name='Chabrier' ! IMF name (either Chabrier or Chon)

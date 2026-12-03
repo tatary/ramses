@@ -4684,6 +4684,8 @@ contains
     real(dp) :: factG_m, R_cloud, M_cloud, rho_cloud, VelR_cloud, Mdot_cloud, Menc_over_MBE_cloud
     real(dp) :: Venc_cloud, MZenc_cloud, rho_ave, Zmetal
     integer :: ir, ir_cloud
+    integer :: ir_SFC            ! TO ADDED 2026-12-03: the cloud as an SFC would cut it (SFC_cloud_from_shells)
+    real(dp) :: R_SFC, M_SFC
     real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v, scale_msun, scale_pc
 
     ok_new1(:) = .true.
@@ -4712,6 +4714,10 @@ contains
     do iSFC = 1, SFC_n_tot
       call output_around_SFC(nstar_tot+1, SFC_pos_glob(1:3,iSFC), use_current_ufront=.true.)  !formation nest, as for an SFC (file name: idp of the marker created just below)
       nstar_tot = nstar_tot + 1
+      ! TO ADDED 2026-12-03: radius and mass with the boundary of an SFC (SFC_nH_min, SFC_f_nH_min, SFC_rsize_min_pc;
+      ! no cropping). The mass goes to mp0 of the marker and selects the age outputs (SFC_age_output_minmass).
+      call SFC_cloud_from_shells(Nrbin, rbin, Nsh(1:Nrbin,iSFC), Msh(1:Nrbin,iSFC), Vsh(1:Nrbin,iSFC), scale_nH, &
+        ir_SFC, R_SFC, M_SFC)
       pos1(1:3) = SFC_pos_glob(1:3,iSFC)
       call get_active_cell_index_highest_level(pos1(1:3),cell_levl1,cell_index1)
       if (cell_index1 >= 0) then           !the cpu with the active grid containing the position
@@ -4730,7 +4736,7 @@ contains
         vp(ind_part1(1),3)=ufront(cell_index1,4)/ufront(cell_index1,1)
         zp(ind_part1(1)) = 0d0   ! -radius for an SFC; a marker has no cloud radius
 #ifdef INIT_STELLAR_MASS
-        mp0(ind_part1(1))=mp(ind_part1(1))
+        mp0(ind_part1(1))=M_SFC   ! TO MODIFIED 2026-12-03: cloud mass at formation (was mp = 0); mp stays 0
 #endif
 #ifdef STELLAR_POPULATION_MASS
         msp0(ind_part1(1))=mp(ind_part1(1))
@@ -4746,6 +4752,10 @@ contains
         ! TO MODIFIED 2026-11-24 (Ramses-FG 14d37df): kind = 1: SFC condition (div v < 0 + density peak); 2: star formation condition of the local model only
         print '(A,I5,A,I5,A,I10,A,1P3E20.12,A,I2)', '** SFC marker **  iSFC/nSFC: ', iSFC, '/', SFC_n_tot, &
           ', idp = ', nstar_tot, ', pos = ', SFC_pos_glob(1:3,iSFC), ', kind = ', SFC_kind_glob(iSFC)
+        ! TO ADDED 2026-12-03
+        print '(A,I10,2(A,1PE11.3),A,L2)', '** SFC marker SFC mass **  idp = ', nstar_tot, &
+          ', R_SFC [pc] = ', R_SFC*scale_pc, ', M_SFC [Msun] = ', M_SFC*scale_msun, &
+          ', age outputs = ', (SFC_output_at_given_age .and. M_SFC*scale_msun >= SFC_age_output_minmass)
       end if
 
       !------------------------------------------
@@ -4822,6 +4832,50 @@ contains
     deallocate(Msh,Nsh,Vsh,MZsh,ETsh,MomRsh)
     call ugvtk_flush_new_stars(ufront_updated, .false.)  ! ugvtk (merge_ks): the star idp_ugvtk
   end subroutine create_SFC_markers
+
+  !------------------------------------------------------------------------------------------------
+  ! TO ADDED 2026-12-03: radius and mass of an SFC from the shells around its centre, with the definition of
+  ! star_formation_in_SFC (keep the two in step): the innermost shell that has cells, an outer radius of at
+  ! least SFC_rsize_min and a density below nH_bnd = max(SFC_nH_min, SFC_f_nH_min * nH of the first shell)
+  ! (only one of the two when the other is <= 0); the outermost shell when there is none. Shells are those of
+  ! get_shell_quantities (global sums), so every rank gets the same answer. Used for the SFC markers.
+  !------------------------------------------------------------------------------------------------
+  subroutine SFC_cloud_from_shells(Nrbin, rbin, Nshell, Mshell, Vshell, scale_nH, ir_SFC, radius, mass)
+    integer,intent(in) :: Nrbin
+    real(dp),dimension(1:Nrbin),intent(in) :: rbin, Mshell, Vshell
+    integer,dimension(1:Nrbin),intent(in) :: Nshell
+    real(dp),intent(in) :: scale_nH
+    integer,intent(out) :: ir_SFC
+    real(dp),intent(out) :: radius, mass
+    real(dp),dimension(1:Nrbin) :: nHshell
+    real(dp) :: nH_bnd
+    integer :: ir
+
+    do ir = 1, Nrbin
+      if (Nshell(ir) > 0) then
+        nHshell(ir) = Mshell(ir)/Vshell(ir)*scale_nH
+      else
+        nHshell(ir) = -1d0   ! no cell in the shell
+      end if
+    end do
+    if (SFC_nH_min > 0 .and. SFC_f_nH_min > 0) then
+      nH_bnd = max(SFC_nH_min, SFC_f_nH_min * nHshell(1))
+    else if (SFC_nH_min > 0) then
+      nH_bnd = SFC_nH_min
+    else
+      nH_bnd = SFC_f_nH_min * nHshell(1)
+    end if
+    ir_SFC = Nrbin
+    do ir = 1, Nrbin
+      if (nHshell(ir) < 0) cycle
+      if (nHshell(ir) < nH_bnd .and. rbin(ir) >= SFC_rsize_min) then
+        ir_SFC = ir
+        exit
+      end if
+    end do
+    radius = rbin(ir_SFC)
+    mass = sum(Mshell(1:ir_SFC))
+  end subroutine SFC_cloud_from_shells
 
   !------------------------------------------------------------------------------------------------
   ! subroutine to deal with formation in SFC
@@ -5130,7 +5184,7 @@ contains
         ! zp = minus radius (add minus sign to make clear the value is not metallicity)
         zp(ind_part(1)) = - radius ! SFC radius
 #ifdef INIT_STELLAR_MASS
-        mp0(ind_part(1))=mp(ind_part(1))
+        mp0(ind_part(1))=mass   ! TO MODIFIED 2026-12-03: SFC mass at formation (was mp = 0), for SFC_age_output_minmass; mp stays 0
 #endif
 #ifdef STELLAR_POPULATION_MASS
         msp0(ind_part(1))=mp(ind_part(1))

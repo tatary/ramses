@@ -111,7 +111,7 @@ subroutine read_hydro_params(nml_ok)
   & ,nonlocal_depletion,nonlocal_depletion_batch,nH_postSF &
   & ,pop3_model,Zpop3,dpop3,mpop3max,mpop3_SNprog,pop3_dist_min_pc,pop3_tMyr_suppress_newstar,p3_output_minmass &
   & ,SFC_dist_min_pc,SFC_nH_min,SFC_f_nH_min,SFC_fate,SFC_f_star,SFC_f_star_Zdep,SFC_f_rhocrop,SFC_f_rhoSF &
-  & ,SFC_distribution,SFC_rsize_min_pc,SFC_flg_thin,SFC_t_life,SFC_output_minmass &
+  & ,SFC_distribution,SFC_rsize_min_pc,SFC_flg_thin,SFC_t_life,SFC_output_minmass,SFC_age_output_minmass &
   & ,star_by_star,sbs_imf_name,sbs_Mmin
 
   ! Units parameters
@@ -191,6 +191,13 @@ subroutine read_hydro_params(nml_ok)
   rewind(1)
   read(1,NML=sf_params,END=107)
 107 continue
+#ifndef INIT_STELLAR_MASS
+  ! TO ADDED 2026-12-03: the mass that SFC_age_output_minmass tests is kept in mp0
+  if(SFC_age_output_minmass>0d0)then
+    if(myid==1)write(*,*)'SFC_age_output_minmass > 0 needs a build with INIT_STELLAR_MASS'
+    call clean_stop
+  endif
+#endif
   rewind(1)
   read(1,NML=units_params,END=108)
 108 continue

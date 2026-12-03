@@ -58,7 +58,8 @@ subroutine read_params
   namelist/output_params/noutput,foutput,aout,tout &
   & ,tend,delta_tout,aend,delta_aout,gadget_output,walltime_hrs &
   & ,minutes_dump,restart_hrs,dtexpout_Myr &
-  & ,ugvtk,idp_ugvtk,NI_ugvtk,SFC_output_at_given_age,p3_output_minmass,SFC_output_minmass,SFC_tout_Myr ! ugvtk (merge_ks; the last two also in &SF_PARAMS)
+  & ,ugvtk,idp_ugvtk,NI_ugvtk,SFC_output_at_given_age,p3_output_minmass,SFC_output_minmass,SFC_tout_Myr & ! ugvtk (merge_ks; the minmass ones also in &SF_PARAMS)
+  & ,SFC_age_output_minmass
   namelist/amr_params/levelmin,levelmax,ngridmax,ngridtot &
   & ,npartmax,nparttot,nexpand,boxlen,nlevel_collapse
   namelist/poisson_params/epsilon,gravity_type,gravity_params &
@@ -193,6 +194,8 @@ subroutine read_params
     call clean_stop
   end if
   read(1,NML=output_params)
+  ! TO ADDED 2026-12-03: default ages of the SFC age outputs [Myr] (ks: fixed list) when the namelist gives none
+  if(all(SFC_tout_Myr<=0d0)) SFC_tout_Myr(1:5)=(/1d-1,1d0,3d0,5d0,1d1/)
   rewind(1)
   read(1,NML=amr_params)
   rewind(1)
