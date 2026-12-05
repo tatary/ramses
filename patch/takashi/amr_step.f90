@@ -200,9 +200,12 @@ recursive subroutine amr_step(ilevel,icount)
       call dump_restart
 
       if (finish_run) then
-        ! trick to stop the code after walltime triggered output
-        tout(iout)=t
-        aout(iout)=aexp
+        ! Stop here, right after the walltime-triggered restart dump. The upstream trick
+        ! (tout(iout)=t, aout(iout)=aexp) only ends the run when iout==noutput: with a later
+        ! output still pending (e.g. aout + aend) it wrote one extra output_XXXXX at the next
+        ! coarse step and then kept running until the job was killed.
+        if(myid==1)write(*,*)'Stopping after the walltime restart dump'
+        call clean_end
       endif
     endif
 
