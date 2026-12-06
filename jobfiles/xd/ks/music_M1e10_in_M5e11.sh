@@ -82,6 +82,12 @@ mkdir -p cloudy && ln -sfn $CHTAB cloudy/cloudy_excess_metal_cooling.bin
 # 番号付きの output から再開するときは、投入前に実行ディレクトリで `echo 12 > restart_from` とする (output_00012 から)。
 # restart_from はこの job が新しい output_restart/ を書くまで残すので、最初の dump の前に落ちても
 # 次の job がまた output_00012 から始める (古い output_restart/ は使わない)。書けたら restart_from.done に改名する。
+# 改名はこの job の最後 (srun の後) と、次の job の開始時 (ここ) の両方で試みる: 時間制限で kill された job は
+# srun の後の行を実行しないので、ここで見ないと次の job がまた番号付きの output に戻ってしまう。
+if [ -f restart_from ] && [ -d output_restart ] && [ output_restart -nt restart_from ]; then
+    echo "restart_from: output_restart/ is newer, restarting from it (restart_from -> restart_from.done)"
+    mv -f restart_from restart_from.done
+fi
 if [ -f restart_from ]; then
     NRESTART=$(tr -d ' \n' < restart_from)
     [[ "$NRESTART" =~ ^[0-9]+$ ]] && [ $((10#$NRESTART)) -ge 1 ] || die "restart_from must hold an output number (got '$NRESTART')"
