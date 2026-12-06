@@ -286,4 +286,61 @@ contains
     end if
     props2type%tag = 0
   end function props2type
+  !------------------------------------------------------------------------------------------
+  ! collect_parts_by_family (TO ADDED 2026-12-06): slots i (ascending) with
+  ! fam_lo <= typep(i)%family <= fam_hi, i.e. exactly the slots a "do i=1,npartmax" scan with
+  ! that family test visits, in the same order (free slots are NOT filtered out: the caller
+  ! keeps its own tests). For the per-step scans of the FG star formation / ugvtk outputs:
+  ! with a hybrid run npartmax per rank is large (3.2d7 in music_M1e10_in_M5e11) and several
+  ! scans per fine step with a function call per slot took 80% of the run time once the
+  ! finest level started to take 2d5 steps. Here the scan is threaded and touches typep only;
+  ! the result does not depend on the number of threads.
+  !------------------------------------------------------------------------------------------
+  subroutine collect_parts_by_family(fam_lo, fam_hi, idx, n)
+!$  use omp_lib
+    integer(1), intent(in) :: fam_lo, fam_hi
+    integer, allocatable, dimension(:), intent(inout) :: idx
+    integer, intent(out) :: n
+    integer, allocatable, dimension(:) :: cnt
+    integer :: i, k, it, nthr, nthr_max, i1, i2
+
+    nthr_max = 1
+!$  nthr_max = omp_get_max_threads()
+    allocate(cnt(0:nthr_max))
+    cnt(:) = 0
+    n = 0
+!$omp parallel default(shared) private(i,k,it,nthr,i1,i2)
+    it = 0; nthr = 1
+!$  it = omp_get_thread_num(); nthr = omp_get_num_threads()
+    i1 = 1 + int(int(npartmax,8)*it/nthr)
+    i2 = int(int(npartmax,8)*(it+1)/nthr)
+    k = 0
+    do i = i1, i2
+      if (typep(i)%family >= fam_lo .and. typep(i)%family <= fam_hi) k = k + 1
+    end do
+    cnt(it+1) = k
+!$omp barrier
+!$omp single
+    do k = 1, nthr
+      cnt(k) = cnt(k) + cnt(k-1)     ! cnt(it) = number of matches of the threads before it
+    end do
+    n = cnt(nthr)
+    if (allocated(idx)) then
+      if (size(idx) < n) deallocate(idx)
+    end if
+    if (.not. allocated(idx)) allocate(idx(1:max(2*n,1024)))
+!$omp end single
+    if (cnt(it+1) > cnt(it)) then
+      k = cnt(it)
+      do i = i1, i2
+        if (typep(i)%family >= fam_lo .and. typep(i)%family <= fam_hi) then
+          k = k + 1
+          idx(k) = i
+        end if
+      end do
+    end if
+!$omp end parallel
+    deallocate(cnt)
+  end subroutine collect_parts_by_family
+
 end module pm_commons

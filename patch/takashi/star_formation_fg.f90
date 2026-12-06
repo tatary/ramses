@@ -1935,8 +1935,12 @@ contains
     integer,dimension(1:nfam) :: nloc, nglob
     real(dp),dimension(1:nfam+1) :: mloc, mglob
     integer :: ifam
+    integer,allocatable,dimension(:),save :: idx_fg
+    integer :: n_fg, k_fg
     nloc(:) = 0; mloc(:) = 0d0
-    do i=1,npartmax ! find particles in each cpu
+    call collect_parts_by_family(FAM_STAR, FAM_PSC, idx_fg, n_fg)   ! families 2..8, ascending slots
+    do k_fg=1,n_fg ! find particles in each cpu (was: do i=1,npartmax)
+      i=idx_fg(k_fg)
       if (levelp(i) == 0) cycle   ! free slot
       select case (typep(i)%family)
       case (FAM_STAR); ifam = 1
@@ -1989,9 +1993,13 @@ contains
     real(dp),dimension(1:max(ncpu,Npop3_max*3)) :: sbufr,rbufr
 
     real(dp) :: age
+    integer,allocatable,dimension(:),save :: idx_p3
+    integer :: n_p3, k_p3
 
     !get local npop3 and position
-    do i=1,npartmax
+    call collect_parts_by_family(FAM_POP3, FAM_POP3, idx_p3, n_p3)
+    do k_p3=1,n_p3   ! was: do i=1,npartmax
+      i=idx_p3(k_p3)
       if( is_pop3(typep(i)) ) then
         !consider only Pop III stars with age < pop3_tMyr_suppress_newstar
         call getAgeGyr(tp(i), age)
@@ -7089,6 +7097,8 @@ subroutine collect_active_SFC
   implicit none
 
   integer :: n_loc, offset, i, info, icpu, iglob, iloc
+  integer,allocatable,dimension(:),save :: idx_sfc
+  integer :: n_sfc, k_sfc
   real(dp),dimension(1:3,1:SFC_nmax_active) :: pos_loc
   real(dp),dimension(1:SFC_nmax_active) :: radius_loc
   integer,dimension(1:ncpu) :: n_list
@@ -7103,7 +7113,9 @@ subroutine collect_active_SFC
   !------------------------------------
   !count local SFC particles
   n_loc = 0   !initialization
-  do i=1,npartmax
+  call collect_parts_by_family(FAM_SFC, FAM_SFC, idx_sfc, n_sfc)
+  do k_sfc=1,n_sfc   ! was: do i=1,npartmax
+    i=idx_sfc(k_sfc)
     if( is_SFC(typep(i)) ) then
       n_loc=n_loc+1
       ! check the number of candidates

@@ -646,6 +646,8 @@ CONTAINS
     integer :: iloc, iglob, offset
     integer :: itout
     integer :: i,icpu,info
+    integer,allocatable,dimension(:),save :: idx_sfc   ! SFC / PSC slots (collect_parts_by_family)
+    integer :: n_sfc, k_sfc
 
 
     !list of ages for output: SFC_tout_Myr (amr_parameters, &OUTPUT_PARAMS; TO MODIFIED 2026-11-27, ks: fixed list here)
@@ -663,6 +665,10 @@ CONTAINS
       dteff=dteff*aexp**2
     endif
 
+
+    ! TO MODIFIED 2026-12-06: one threaded scan for all the ages instead of a full scan of the
+    ! npartmax slots per age (nothing below creates, removes or retypes particles)
+    call collect_parts_by_family(FAM_SFC, FAM_PSC, idx_sfc, n_sfc)
 
     do itout=1,SFC_Ntout_max
       tout_Myr = SFC_tout_Myr(itout) !age for output in Myr
@@ -687,8 +693,8 @@ CONTAINS
       !get local SFCs for output
       !-------------------------------------
       SFCoutput_n_loc = 0
-      do i=1,npartmax ! find particles in each cpu
-        if(.not. (is_SFC(typep(i)) .or. is_PSC(typep(i)))) cycle !consider only SFC/PSC
+      do k_sfc=1,n_sfc ! SFC/PSC slots in ascending order (was: do i=1,npartmax with the family test)
+        i=idx_sfc(k_sfc)
 #ifdef INIT_STELLAR_MASS
         ! TO ADDED 2026-12-03: only the clouds that were massive at formation (mp0 = SFC mass; marker: the same cut)
         if (SFC_age_output_minmass > 0d0) then
