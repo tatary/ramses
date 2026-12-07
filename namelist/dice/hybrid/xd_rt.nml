@@ -13,6 +13,7 @@ use_proper_time=.true.
 cost_time_weighting=.false.
 omp_poisson=.true.
 omp_cg=.true.
+timer_sf_wait=.false.   ! 計測用 (普段は .false.): .true. で star_formation の reduce の前に MPI_BARRIER を入れ、待ち時間を 'sf - wait' に分ける
 !verbose=.true.
 /
 

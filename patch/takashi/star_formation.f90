@@ -801,6 +801,14 @@ subroutine star_formation(ilevel)
   !---------------------------------
   ! Check for free particle memory
   !---------------------------------
+#ifndef WITHOUTMPI
+  ! patch/takashi (timer_sf_wait): the first reduction below absorbs the waiting for the slowest rank.
+  ! A barrier with its own label separates that waiting from the cost of the reductions themselves.
+  if(timer_sf_wait)then
+    call timer('sf - wait','start')
+    call MPI_BARRIER(MPI_COMM_WORLD,info)
+  end if
+#endif
   call timer('sf - reduce','start')
   ok_free=(numbp_free-ntot-ndebris_tot)>=0
 #ifndef WITHOUTMPI
