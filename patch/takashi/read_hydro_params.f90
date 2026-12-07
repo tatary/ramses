@@ -95,7 +95,7 @@ subroutine read_hydro_params(nml_ok)
   & ,ir_feedback,ir_eff,t_diss,t_sne,mass_star_max,mass_sne_min &
   & ,f_esn_loop &
   & ,pop3_ESN,SN_reservoir,SN_radius_search,Ncell_SN_max,fcool_stop &  ! FG feedback (merge_ks)
-  & ,E_wind_batch,Ncell_wind
+  & ,E_wind_batch,Ncell_wind,SN_dT_max,Ncell_SN_dT
 
   ! Cooling / basic chemistry parameters
   namelist/cooling_params/cooling,metal,isothermal,haardt_madau,J21 &
@@ -631,6 +631,14 @@ subroutine read_hydro_params(nml_ok)
   endif
   if(Ncell_SN_max<=0d0)then
     if(myid==1)write(*,*)'Ncell_SN_max must be positive'
+    nml_ok=.false.
+  endif
+  if(SN_dT_max<0d0)then
+    if(myid==1)write(*,*)'SN_dT_max must not be negative'
+    nml_ok=.false.
+  endif
+  if(SN_dT_max>0d0.and.Ncell_SN_dT<Ncell_SN_max)then
+    if(myid==1)write(*,*)'SN_dT_max > 0 requires Ncell_SN_dT >= Ncell_SN_max'
     nml_ok=.false.
   endif
 

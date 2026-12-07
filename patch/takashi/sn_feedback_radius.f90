@@ -2,9 +2,9 @@
 ! TO ADDED: RAMSES event adapter. Search/diagnostics only; no hydro updates.
 module sn_feedback_radius
   use amr_commons, only: dp, ndim, myid, nboundary, simple_boundary, boundary_type, &
-    nstep, nstep_coarse, Ncell_SN_max
+    nstep, nstep_coarse, Ncell_SN_max, SN_dT_max, Ncell_SN_dT
   use sn_sphere_stats, only: sphere_stats, sn_radius_choice, get_sn_host_stats_many, &
-    select_sn_feedback_radius, make_sn_candidate_radii, get_sn_sphere_stats_events, sn_radius_unresolved, sn_radius_sphere
+    select_sn_feedback_radius, make_sn_candidate_radii, make_sn_extension_radii, get_sn_sphere_stats_events, sn_radius_unresolved, sn_radius_sphere
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   private
@@ -40,6 +40,7 @@ contains
     integer :: event, begin, last
     integer :: first(size(energy_erg)+1) !TO ADDED: Packed event boundaries.
     type(event_candidates) :: candidates(size(energy_erg))
+    integer :: nstd(size(energy_erg)) ! SN_dT_max: candidates up to Ncell_SN_max; the rest is the extension
     real(dp), allocatable :: radii(:)
     type(sphere_stats), allocatable :: spheres(:)
     type(sphere_stats) :: empty(0)
@@ -67,6 +68,9 @@ contains
         scale_l,scale_d,scale_nH,choices(event))
       if(choices(event)%reason==sn_radius_unresolved)cycle
       candidates(event)%radii=make_sn_candidate_radii(widths(event),Ncell_SN_max)
+      nstd(event)=size(candidates(event)%radii)
+      if(SN_dT_max>0.0_dp.and.nstd(event)>0)candidates(event)%radii=[candidates(event)%radii, &
+        make_sn_extension_radii(widths(event),Ncell_SN_max,Ncell_SN_dT)]
       if(size(candidates(event)%radii)>huge(1)-first(event))then
         write(*,*)'Too many SN radius candidates'
         call clean_stop
@@ -79,12 +83,13 @@ contains
       begin=first(event); last=first(event+1)-1
       if(begin<=last)radii(begin:last)=candidates(event)%radii
     enddo
-    call get_sn_sphere_stats_events(positions,radii,first,state,spheres,periodic,compute_mu=.true.)
+    call get_sn_sphere_stats_events(positions,radii,first,state,spheres,periodic,compute_mu=.true., &
+      compute_min=SN_dT_max>0.0_dp)
     do event=1,size(energy_erg)
       begin=first(event); last=first(event+1)-1
       if(begin>last)cycle
       call select_sn_feedback_radius(hosts(event),widths(event),radii(begin:last),spheres(begin:last), &
-        energy_erg(event),scale_l,scale_d,scale_nH,choices(event))
+        energy_erg(event),scale_l,scale_d,scale_nH,choices(event),nstandard=nstd(event),dT_max=SN_dT_max)
     enddo
   end subroutine evaluate_sn_feedback_radii
 
@@ -138,6 +143,11 @@ contains
         choices(event)%radius*scale_l/3.08568e18_dp,choices(event)%cooling_radius_pc, &
         choices(event)%delta_temperature,choices(event)%stats%mean_density*scale_nH, &
         choices(event)%stats%mean_metallicity,choices(event)%stats%mean_mu,energy_erg(event)
+      ! SN_dT_max: a second line (the SN_RADIUS line keeps its format) with the increase in the hottest cell
+      if(SN_dT_max>0.0_dp.and..not.choices(event)%single_cell)write(*,'(a,4(i0,1x),a,l1,a,2(es16.8,1x))') &
+        'SN_DTMAX coarse/fine/level/id=',nstep_coarse,nstep,ilevel,ids(event), &
+        'extended=',choices(event)%extended,' dTmax_K/r_pc=', &
+        choices(event)%delta_temperature_max,choices(event)%radius*scale_l/3.08568e18_dp
     enddo
   end subroutine report_sn_feedback_radii
 end module sn_feedback_radius

@@ -319,6 +319,11 @@ module amr_parameters
   logical  :: SN_reservoir = .false.   ! store the SN heat and release it into a cooling-radius sphere (volume weighted) before the next refinement
   logical  :: SN_radius_search = .false. ! evaluate/log the SN injection radii (set by SN_reservoir)
   real(dp) :: Ncell_SN_max = 4d0   ! radius search cap: r_max = Ncell_SN_max * host dx
+  ! Temperature cap of the SN sphere (2026-12-07): when the hottest cell of the chosen sphere would be heated by more
+  ! than SN_dT_max [K] (SNe inside old bubbles, where the sphere stops at r_max long before the cooling radius), the
+  ! radius grows beyond r_max, up to Ncell_SN_dT * host dx, until the hottest cell stays below the cap. 0: off.
+  real(dp) :: SN_dT_max = 0d0      ! [K] cap on the temperature increase of the hottest cell of the SN sphere; 0: off
+  real(dp) :: Ncell_SN_dT = 64d0   ! radius limit of the extension: r <= Ncell_SN_dT * host dx
   ! Batched stellar winds (2026-11-26, docs/wind_batch.md): the wind energy of young star particles (the part scaled
   ! by msp0/mp0, age <= agemax) is released in packets of E_wind_batch into a sphere of radius Ncell_wind * host dx
   ! (volume weighted, through the SN reservoir) instead of into the host cell every step.

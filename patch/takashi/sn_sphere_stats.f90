@@ -23,6 +23,7 @@ module sn_sphere_stats
   public :: get_sn_sphere_stats_many, find_sn_feedback_radius, select_sn_feedback_radius
   public :: get_sn_sphere_stats_events !TO ADDED: All event/candidate shells in one collective.
   public :: make_sn_candidate_radii ! TO ADDED: r_max = n_radius * host_dx.
+  public :: make_sn_extension_radii ! SN_dT_max: candidates beyond r_max
   public :: sn_radius_choice, sn_radius_sphere, sn_radius_unresolved, sn_radius_no_solution
   integer, parameter :: sn_radius_sphere=0, sn_radius_unresolved=1, sn_radius_no_solution=2
   ! TO MODIFIED: The 1e9 K acceptance limit is gone; DeltaT is diagnostic only.
@@ -39,6 +40,9 @@ module sn_sphere_stats
     real(dp) :: mass_over_mu = 0.0_dp
     real(dp) :: mean_mu = 0.0_dp
     logical :: mu_available = .false.
+    ! SN_dT_max: smallest rho/mu of the leaf cells in the sphere (code density; huge = not computed). With the
+    ! volume-weighted deposit every cell gets the same energy density, so this cell becomes the hottest one.
+    real(dp) :: min_density_over_mu = huge(0.0_dp)
   end type sphere_stats
 
   ! TO ADDED: single_cell=true means the HOST CELL ONLY, never a sphere query.
@@ -50,6 +54,8 @@ module sn_sphere_stats
     real(dp) :: radius = 0.0_dp
     real(dp) :: cooling_radius_pc = 0.0_dp
     real(dp) :: delta_temperature = huge(0.0_dp)
+    real(dp) :: delta_temperature_max = huge(0.0_dp) ! SN_dT_max: increase in the hottest cell (huge = not computed)
+    logical :: extended = .false. ! SN_dT_max: the radius was grown beyond Ncell_SN_max * host dx
     type(sphere_stats) :: stats
   end type sn_radius_choice
 
@@ -220,12 +226,14 @@ contains
   ! radii(first(e):first(e+1)-1); equal offsets represent a skipped/empty event.
   ! All ranks pass identical centers, radii, first, periodic and compute_mu.
   ! One owned-leaf traversal and one ALLREDUCE; prefix sums reset at each event.
-  subroutine get_sn_sphere_stats_events(centers, radii, first, state, stats, periodic, compute_mu)
+  subroutine get_sn_sphere_stats_events(centers, radii, first, state, stats, periodic, compute_mu, compute_min)
     real(dp), intent(in) :: centers(:,:), radii(:), state(:,:)
     integer, intent(in) :: first(:)
     type(sphere_stats), intent(out) :: stats(size(radii))
     logical, intent(in), optional :: periodic(ndim), compute_mu
-    logical :: with_mu, have_weights, wrap(ndim)
+    logical, intent(in), optional :: compute_min ! SN_dT_max: also the smallest rho/mu in each sphere (needs compute_mu)
+    logical :: with_mu, have_weights, wrap(ndim), with_min
+    real(dp), allocatable :: local_min(:), global_min(:)
     integer :: ilevel, igrid, icell, ind, ig, idim, ir, lo, hi, mid, event, begin, last
     real(dp) :: scale, dx, cell_volume, distance(ndim), offset(ndim), radius, separation, position(ndim)
     real(dp) :: skip(3), domain_size(3), weights(4)
@@ -261,6 +269,12 @@ contains
     end if
     if(size(radii)>shiftr(huge(1),2))call invalid_input('too many packed candidate statistics for MPI count')
     allocate(local_sum(4,size(radii)),global_sum(4,size(radii)))
+    with_min = .false.
+    if (present(compute_min)) with_min = compute_min .and. with_mu
+    if (with_min) then
+      allocate(local_min(size(radii)),global_min(size(radii)))
+      local_min = huge(0.0_dp)
+    end if
 
     wrap = .false.
     if (present(periodic)) wrap = periodic
@@ -322,6 +336,9 @@ contains
               have_weights=.true.
             endif
             local_sum(:,lo)=local_sum(:,lo)+weights
+            if(with_min)then
+              if(weights(4)>0.0_dp)local_min(lo)=min(local_min(lo),weights(4)/cell_volume)
+            endif
           enddo
         end do
       end do
@@ -335,8 +352,20 @@ contains
 #else
     global_sum = local_sum
 #endif
+    if (with_min) then
+#ifndef WITHOUTMPI
+      call MPI_ALLREDUCE(local_min, global_min, size(local_min), real_type, MPI_MIN, MPI_COMM_WORLD, ierr)
+      if (ierr /= MPI_SUCCESS) call invalid_input('MPI_ALLREDUCE failed')
+#else
+      global_min = local_min
+#endif
+    end if
     do event=1,size(centers,2)
       do ir=first(event),first(event+1)-1
+        if (with_min) then
+          if(ir>first(event))global_min(ir)=min(global_min(ir),global_min(ir-1))
+          stats(ir)%min_density_over_mu = global_min(ir)
+        end if
         if(ir>first(event))global_sum(:,ir)=global_sum(:,ir)+global_sum(:,ir-1)
         stats(ir)%mass = global_sum(1,ir)
         stats(ir)%metal_mass = global_sum(2,ir)
@@ -418,6 +447,31 @@ contains
     radii = [work(:count),rmax]
   end function make_sn_candidate_radii
 
+  ! SN_dT_max (2026-12-07): candidates beyond r_max = n_radius*host_dx, same geometric ratio, up to and
+  ! including n_extension*host_dx. Empty when n_extension <= n_radius.
+  function make_sn_extension_radii(host_dx, n_radius, n_extension) result(radii)
+    real(dp), intent(in) :: host_dx, n_radius, n_extension
+    real(dp), allocatable :: radii(:)
+    real(dp), parameter :: ratio = 1.2_dp
+    real(dp) :: r, rext
+    integer :: count, i
+    rext = n_extension*host_dx
+    count = 0
+    r = n_radius*host_dx*ratio
+    do while (r < rext)
+      count = count+1
+      r = r*ratio
+    end do
+    if (n_extension > n_radius) count = count+1
+    allocate(radii(count))
+    r = n_radius*host_dx
+    do i = 1, count-1
+      r = r*ratio
+      radii(i) = r
+    end do
+    if (count > 0) radii(count) = rext
+  end function make_sn_extension_radii
+
   ! TO ADDED: Convenience overload; all ranks must use the same n_radius/ratio.
   subroutine find_sn_feedback_radius_ncell(center, n_radius, state, host, host_dx, energy_erg, &
       scale_l, scale_d, scale_nH, choice, periodic, radius_ratio)
@@ -454,13 +508,19 @@ contains
   ! sphere minimizes the post-injection sound speed (Courant limit), which is
   ! the SN_reservoir goal. Unresolved hosts and a failed search return
   ! single_cell=true.
+  ! SN_dT_max (2026-12-07): with nstandard and dT_max, only radii(1:nstandard) take part in the search above;
+  ! radii(nstandard+1:) are the extension. When the search ends at the cap radii(nstandard) and the hottest cell
+  ! of that sphere would be heated by more than dT_max, the radius grows through the extension until the
+  ! hottest cell stays below dT_max (still r < rcool(r)/2; the last candidate if none gets there).
   subroutine select_sn_feedback_radius(host, host_dx, radii, spheres, energy_erg, &
-      scale_l, scale_d, scale_nH, choice)
+      scale_l, scale_d, scale_nH, choice, nstandard, dT_max)
     type(sphere_stats), intent(in) :: host, spheres(:)
     real(dp), intent(in) :: host_dx, radii(:), energy_erg, scale_l, scale_d, scale_nH
     type(sn_radius_choice), intent(out) :: choice
+    integer, intent(in), optional :: nstandard
+    real(dp), intent(in), optional :: dT_max
     real(dp) :: rcell, rcool_pc, delta_t, length_to_pc, mass_to_g
-    integer :: ir
+    integer :: ir, nstd
 
     if (ndim /= 3) call invalid_input('SN radius selection requires NDIM=3')
     call check_radii(radii)
@@ -487,7 +547,10 @@ contains
     end if
     ! TO MODIFIED: Scan from largest to smallest; skip failures without assuming
     ! monotonicity. The first success is the largest admissible candidate.
-    do ir = size(radii), 1, -1
+    nstd = size(radii)
+    if (present(nstandard)) nstd = nstandard
+    if (nstd < 0 .or. nstd > size(radii)) call invalid_input('invalid number of standard candidates')
+    do ir = nstd, 1, -1
       if (spheres(ir)%mass <= 0.0_dp .or. spheres(ir)%volume <= 0.0_dp) cycle
       if (.not. spheres(ir)%mu_available) call invalid_input('candidate has no chemical mu')
       rcool_pc = sn_cooling_radius_pc(spheres(ir)%mean_density*scale_nH,energy_erg, &
@@ -500,10 +563,39 @@ contains
       choice%radius = radii(ir)
       choice%cooling_radius_pc = rcool_pc
       choice%delta_temperature = delta_t
+      choice%delta_temperature_max = hottest_cell_increase(spheres(ir),energy_erg,mass_to_g)
       choice%stats = spheres(ir)
-      return
+      exit
+    end do
+    if (.not. present(dT_max)) return
+    if (dT_max <= 0.0_dp .or. choice%single_cell .or. choice%candidate_index /= nstd) return
+    do ir = nstd+1, size(radii)
+      if (choice%delta_temperature_max <= dT_max) exit
+      if (spheres(ir)%mass <= 0.0_dp .or. spheres(ir)%volume <= 0.0_dp) cycle
+      rcool_pc = sn_cooling_radius_pc(spheres(ir)%mean_density*scale_nH,energy_erg, &
+        spheres(ir)%mean_metallicity)
+      if (radii(ir)*length_to_pc >= rcool_pc/2.0_dp) exit
+      choice%extended = .true.
+      choice%candidate_index = ir
+      choice%radius = radii(ir)
+      choice%cooling_radius_pc = rcool_pc
+      choice%delta_temperature = temperature_increase(spheres(ir),energy_erg,mass_to_g)
+      choice%delta_temperature_max = hottest_cell_increase(spheres(ir),energy_erg,mass_to_g)
+      choice%stats = spheres(ir)
     end do
   end subroutine select_sn_feedback_radius
+
+  ! SN_dT_max: temperature increase of the cell with the smallest rho/mu. The deposit is volume weighted
+  ! (deposit_sn_reservoir), so every cell of the sphere receives the energy density E/V.
+  function hottest_cell_increase(stats, energy_erg, mass_to_g) result(delta_t)
+    type(sphere_stats), intent(in) :: stats
+    real(dp), intent(in) :: energy_erg, mass_to_g
+    real(dp) :: delta_t
+    delta_t = huge(0.0_dp)
+    if (stats%volume <= 0.0_dp .or. stats%min_density_over_mu <= 0.0_dp) return
+    if (stats%min_density_over_mu >= huge(0.0_dp)) return
+    delta_t = ((gamma-1.0_dp)*mH/kB)*(energy_erg/mass_to_g)/(stats%volume*stats%min_density_over_mu)
+  end function hottest_cell_increase
 
   ! TO ADDED: Particle-weighted mean temperature INCREASE, at fixed chemistry.
   ! A huge value marks undefined temperature for empty/no-chemistry host stats.

@@ -1068,6 +1068,18 @@ SN は乱数で起きるのでランク数・スレッド数・丸めで履歴�
   順序: 速い OpenMP の設定を決める → 物理を変えずに流し直し → そのあと `SN_reservoir=.true.` を本番 snapshot から 3 step 試して dt の履歴を見る。調べるなら、急落を起こした SN のセルの密度・温度の分布と、
   dt を決めているセルの数 (1 セルか bubble 全体か) から。
 
+- **温度上限で球を広げる `SN_dT_max` (2026-12-07 追加、本番未検証)**: `SN_reservoir` を入れた hsig の `hu_lv15` (flat-355525) でも
+  step 数は旧 heavy と同じだった (50-170 Myr で 53.0 万 / 51.4 万 fine step、dt の中央値 190 年)。dt の急落 363 回のうち 315 回が SN の
+  2 fine step 以内で、落とすのは bubble の中 (ホスト nH の中央値 2.7e-4) の SN: 球が `Ncell_SN_max` で止まり (r/rcool の中央値 0.18)、
+  平均の dT が中央値 2.3e7 K、90% 点 4.3e9 K。`&FEEDBACK_PARAMS` の `SN_dT_max` [K] (既定 0 = 無効) を正にすると、探索が上限
+  `Ncell_SN_max × dx` で終わり、かつ球の中で**いちばん熱くなるセル**の温度上昇 (体積比例で入れるので ρ/μ 最小のセル:
+  (γ-1) E μ mH / (k ρ V)) が `SN_dT_max` を超えるとき、`Ncell_SN_dT × dx` (既定 64) まで 1.2 倍刻みで半径を広げる
+  (r < rcool/2 は守る。届かなければ最後の候補)。ログは `SN_RADIUS` の次の行に `SN_DTMAX ... extended= dTmax_K/r_pc=`。
+  既定では出力 bit 一致 (fb6 系 14 step、72 ファイル)。広げる動作は `run/dt_on2` (f_esn=1000、Ncell_SN_max=1、SN_dT_max=6d6) で確認:
+  107 発中 46 発が拡張、うち 6 発が上限以下に到達、残りは rcool/2 で停止、reservoir の放出エネルギーは 1e54 erg の整数倍のまま。
+  本番で step 数がどれだけ減るかは未測定 (bubble に残る高温ガスも dt を決めている: 急落していない時期の dt も 90% 点で 433 年)。
+  星風パケット (`evaluate_fixed_sn_radii`) には掛けていない。
+
 ### 2e. poisson まわりの上流変更の扱い (2026-11-09 時点、保留)
 
 `poisson/` は 2023-09 の上流のまま。上流 (ramses-organisation) のその後の poisson 変更は 3 つで、PCG の類は無い。
