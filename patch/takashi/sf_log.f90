@@ -15,6 +15,10 @@
 !################################################################
 module sf_log
   implicit none
+  ! TO ADDED 2026-12-09: .true. between sf_log_open and sf_log_close on this rank. sf_log_open opens nothing before
+  ! the first output (ifout <= 1); the callers' unit is then still its initial value (10 in star_formation, as
+  ! upstream, undefined in thermal_feedback) and an unconditional close would hit whatever uses that unit.
+  logical, save :: sf_log_opened = .false.
 contains
   !----------------------------------------------------------------------
   ! Open (create with a header, or append to) this rank's log file.
@@ -85,6 +89,7 @@ contains
     else
       open(ilun, file=fileloc, status="old", position="append", action="write", form='formatted')
     endif
+    sf_log_opened = .true.
   end subroutine sf_log_open
 
   !----------------------------------------------------------------------
@@ -92,7 +97,8 @@ contains
     use amr_parameters, only: sf_log_properties
     implicit none
     integer,intent(in)::ilun
-    if(sf_log_properties) close(ilun)
+    if(sf_log_properties .and. sf_log_opened) close(ilun)   ! only what sf_log_open opened (see sf_log_opened)
+    sf_log_opened = .false.
   end subroutine sf_log_close
 
   !----------------------------------------------------------------------
@@ -116,7 +122,7 @@ contains
     integer::irad
 #endif
 
-    if(.not.sf_log_properties)return
+    if(.not.(sf_log_properties.and.sf_log_opened))return   ! not open before the first output (ilun is then not ours)
     call units(scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
     write(ilun,'(I10)',advance='no') 0
     write(ilun,'(2I10,E24.12)',advance='no') idp(ipart),ilevel,mp(ipart)

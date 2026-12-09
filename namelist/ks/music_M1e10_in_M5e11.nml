@@ -21,6 +21,7 @@ cost_weighting=.true.
 two_tier_balance=.true.        ! 2 層 domain decomposition
 two_tier_level=-1              ! Ls は balance のたびに全候補を採点して選ぶ (ks 本番は固定 13)
 omp_cg=.true.                  ! CG の反復もスレッド化 (7 スレッドの DICE 本番と同じ)
+timer_sf_wait=.true.            ! 計測用 (2026-12-09): star formation の timer を sf - * に小分けし、集団通信の前に MPI_BARRIER。内訳が分かったら外す
 !KS clumpfind=.false.
 !KS fof_find=.false.           ! fof.f90 / fof_commons.f90
 /

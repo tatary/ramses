@@ -620,8 +620,18 @@ subroutine star_formation_fg(ilevel)
     ifirst = 1
   end if
 
+  ! TO ADDED 2026-12-09 (timer_sf_wait): with the diagnostic switch the 'star formation' timer of amr_step is split
+  ! into 'sf - summary' (levelmin), 'sf - log open', 'sf - lists' (active SFC / Pop III lists), 'sf - cells'
+  ! (primitive variables + cell loop), 'sf - candidates' (candidate lists, new particles, depletion) and
+  ! 'sf - finish', 'sf - log close'; a barrier ('sf - wait') before the first collective of the summary and of the lists takes
+  ! the waiting for the slowest rank out of them. What stays in 'star formation' is the entry of every call.
   !output summary if ilevel == levelmin (KS ADDED)
-  if (ilevel == levelmin) call star_formation_summary()
+  if (ilevel == levelmin) then
+    call sf_timer_wait
+    if (timer_sf_wait) call timer('sf - summary','start')
+    call star_formation_summary()
+    if (timer_sf_wait) call timer('star formation','start')
+  end if
 
   !output SFC at given age (KS ADDED) <- THIS SUBROUTINE IS NOW CALLED IN output_analysis_data
   !call output_around_SFC_at_given_age(ilevel)
@@ -632,14 +642,18 @@ subroutine star_formation_fg(ilevel)
   !leave star_formation if ilevel != nlevelmax (KS ADDED)
   if (ilevel /= nlevelmax) return
 
+  if (timer_sf_wait) call timer('sf - log open','start')
   call sf_log_open(ilun_sf)
 
+  call sf_timer_wait
+  if (timer_sf_wait) call timer('sf - lists','start')
   ! TO ADDED 2026-11-24 (Ramses-FG 14d37df): SFC markers: the list of active FAM_SFC particles is needed in the cell
   ! loop (store_SFC_candidate drops the cells within SFC_dist_min of an active marker); collective call
   if (pop2_SFC_marker) call collect_active_SFC   ! SFC_n_active, SFC_pos_active (pm_commons)
 
   !get list for pre-existing pop3 particles in all cpus (KS ADDED)
   call get_pop3_pos_list()
+  if (timer_sf_wait) call timer('sf - cells','start')
 
 #if NDIM==3
   !------------------------------------------------
@@ -1459,6 +1473,7 @@ subroutine star_formation_fg(ilevel)
   !--------------------------------------------------------------------
   ! remove pop3 candidates simultaneously forming in close vicinities (KS ADDED)
   !--------------------------------------------------------------------
+  if (timer_sf_wait) call timer('sf - candidates','start')
   call remove_p3cand_by_other_cand()
 
   !--------------------------------------------------------------------
@@ -1825,6 +1840,7 @@ subroutine star_formation_fg(ilevel)
   !---------------------------------------------------------
   ! Convert hydro variables back to conservative variables
   !---------------------------------------------------------
+  if (timer_sf_wait) call timer('sf - finish','start')
   ncache=active(ilevel)%ngrid
   do igrid=1,ncache,nvector
     ngrid=MIN(nvector,ncache-igrid+1)
@@ -1924,7 +1940,24 @@ subroutine star_formation_fg(ilevel)
 
 #endif !NDIM==3
 
+  ! TO ADDED 2026-12-09: close the per-rank log opened above (a no-op when sf_log_open opened nothing). It used to
+  ! stay open until thermal_feedback, which uses the same unit, reopened and closed it, so the lines written here
+  ! were not flushed when feedback did not run.
+  if (timer_sf_wait) call timer('sf - log close','start')
+  call sf_log_close(ilun_sf)
+
 contains
+  !------------------------------------------
+  ! TO ADDED 2026-12-09: timer_sf_wait: wait for the slowest rank under its own label (see above)
+  !------------------------------------------
+  subroutine sf_timer_wait
+    if (.not. timer_sf_wait) return
+#ifndef WITHOUTMPI
+    call timer('sf - wait','start')
+    call MPI_BARRIER(MPI_COMM_WORLD,info)
+#endif
+  end subroutine sf_timer_wait
+
   !------------------------------------------
   ! output summary (KS ADDED)
   !------------------------------------------

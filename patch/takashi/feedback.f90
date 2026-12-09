@@ -316,7 +316,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
   use hydro_commons
   use random
   use chemical_yields
-  use sf_log, only: sf_log_write_time
+  use sf_log, only: sf_log_write_time, sf_log_opened
   use wind_batch, only: wind_cum_energy
   use cooling_module, only: Y
   use constants, only: M_sun, Myr2sec, Gyr2sec, pc2cm
@@ -723,7 +723,9 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
 !------------------------------------------------------------------------
          ! event 1 = SN (Pop II, Pop III); event 2 = Pop III direct collapse to a BH without SN energy
          ! (no heat is injected, so the SN condition never holds; written with family 3 like a Pop III SN).
-         if(sf_log_properties .and. ((ethermal(j) .gt. (1.01*dE_winds/vol_loc(j))) .or. pop3_dc(j))) then
+         ! TO MODIFIED 2026-12-09: sf_log_opened: the file is not open before the first output (ifout <= 1); writing
+         ! then went to the unconnected unit myid+103 (a fort.NNN file).
+         if(sf_log_properties .and. sf_log_opened .and. ((ethermal(j) .gt. (1.01*dE_winds/vol_loc(j))) .or. pop3_dc(j))) then
             if(ethermal(j) .gt. (1.01*dE_winds/vol_loc(j)))then
                write(ilun,'(I10)',advance='no') 1
             else
