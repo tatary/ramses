@@ -169,6 +169,9 @@ module rt_parameters
   ! Cooling statistics: avg loop # per cell, maximum loop #, # of cooling calls-----------
   logical::rt_output_coolstats=.false.    ! Output cooling statistics                     !
   integer*8::tot_cool_loopcnt=0,max_cool_loopcnt=0,n_cool_cells=0
+  ! timer_sf_wait: largest and summed number of iterations of the cooling loop (per vector of cells) since the last
+  ! call of sf_wait_diag (update_time.f90); reset there
+  integer*8::sfw_cool_loopmax=0,sfw_cool_loopsum=0
   integer*8,dimension(20)::loopCodes=0
 
   ! SED statistics: Radiation emitted, total, last coarse step [#photons/10^50]-----------

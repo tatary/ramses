@@ -369,6 +369,10 @@ CONTAINS
     ! loop statistics
 !$omp atomic update
     max_cool_loopcnt=max(max_cool_loopcnt,loopcnt)
+!$omp atomic update
+    sfw_cool_loopmax=max(sfw_cool_loopmax,loopcnt)
+!$omp atomic update
+    sfw_cool_loopsum=sfw_cool_loopsum+loopcnt
   contains
 
     !XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX

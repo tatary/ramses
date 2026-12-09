@@ -238,10 +238,149 @@ subroutine output_timer(write_file, filename)
     end do
     if (id_is_one) write (ilun,'(f12.3,4x,f6.1,4x,a)') total, 100., 'TOTAL'
     call output_timer_ranks(fileloc2)
+    if(.not.write_file)call sf_wait_diag(-1,0d0)   ! timer_sf_wait: summary table at the end of the run
   endif
 #endif
   if (id_is_one) close(ilun)
 end subroutine output_timer
+!=======================================================================
+subroutine sf_wait_diag(ilevel,twait)
+  ! timer_sf_wait: what are the ranks waiting for at the barrier of star_formation?
+  ! Called by every rank right after that barrier, once per fine step of every level. For a fixed list of
+  ! compute timers it takes the time spent since the previous call, and reduces the maximum (with its rank)
+  ! and the average over the ranks. Rank 1 writes one line per call to sf_wait_steps_<job id>.dat and
+  ! accumulates sum(max - average) per timer: a timer whose slowest rank changes from step to step shows a
+  ! large excess here although its total time is balanced. ilevel<0: print the summary (end of the run).
+  ! Columns of the file (times in ms): nstep, level, wait avg/max, compute avg/max and rank of the max,
+  ! cooling avg/max and rank, largest number of cooling iterations of one vector of cells and its rank,
+  ! summed cooling iterations avg/max, index of the timer with the largest excess and its avg/max.
+  use amr_parameters, only: nlevelmax
+  use amr_commons, only: myid, ncpu, nstep
+#ifdef RT
+  use rt_parameters, only: sfw_cool_loopmax, sfw_cool_loopsum
+#endif
+  use timer_m
+  use mpi_mod
+  implicit none
+  integer::ilevel
+  real(kind=8)::twait
+#ifndef WITHOUTMPI
+  integer,parameter::nl=12
+  character(len=24),dimension(nl),parameter::dl=(/ &
+       'cooling                 ','hydro - godunov         ','rt - godunov            ', &
+       'particles               ','star formation          ','poisson                 ', &
+       'rho                     ','feedback                ','refine                  ', &
+       'flag                    ','courant                 ','radiative transfer      '/)
+  integer,parameter::nv=nl+4          ! + compute total, wait, largest and summed cooling iterations
+  real(kind=8),dimension(nl),save::tlast=0d0
+  real(kind=8),dimension(nl),save::acc_avg=0d0,acc_exc=0d0
+  integer(kind=8),dimension(nl),save::ntop=0
+  real(kind=8),save::acc_wait=0d0,acc_tot_avg=0d0,acc_tot_exc=0d0
+  integer(kind=8),save::ncall=0,nsame=0,nsame_cool=0
+  integer,dimension(:),allocatable,save::rank_last,rank_last_cool
+  logical,save::opened=.false.
+  integer,save::ilun=-1
+  real(kind=8),dimension(nv)::v,vsum
+  real(kind=8),dimension(2,nv)::pin,pout
+  real(kind=8)::tnow,exc,excmax
+  integer::i,j,itop,mpi_err,lenv,idot
+  character(len=32)::jobid
+  character(len=80)::fname
+
+  if(ilevel<0)then
+    if(myid/=1.or.ncall==0)return
+    write(*,*)'--------------------------------------------------------------------'
+    write(*,'(a,i0,a)')' timer_sf_wait: time between the barriers of star_formation (',ncall,' calls)'
+    write(*,'(a,f12.3,a)')'   wait at the barrier, average over ranks, summed :',acc_wait,' s'
+    write(*,'(a,f12.3,a)')'   compute (timers below), sum of the averages     :',acc_tot_avg,' s'
+    write(*,'(a,f12.3,a)')'   compute, sum of (slowest rank - average)        :',acc_tot_exc,' s'
+    write(*,'(a,f6.3)')   '   slowest rank same as at the previous call of the level, fraction :',dble(nsame)/dble(ncall)
+    write(*,'(a,f6.3)')   '   same for the rank with the longest cooling                       :',dble(nsame_cool)/dble(ncall)
+    write(*,'(a)')'     sum of avg [s]   sum of (max-avg) [s]   largest excess [% of calls]   timer'
+    do i=1,nl
+      write(*,'(f16.3,6x,f16.3,14x,f8.2,12x,i2,1x,a)')acc_avg(i),acc_exc(i),100d0*dble(ntop(i))/dble(ncall),i,dl(i)
+    end do
+    if(opened)close(ilun)
+    opened=.false.
+    return
+  end if
+
+  ! time of each timer since the previous call (completed intervals; the running timer is 'sf - diag')
+  v=0d0
+  do i=1,nl
+    tnow=0d0
+    do j=1,ntimer
+      if(trim(labels(j))==trim(dl(i)))tnow=time(j)
+    end do
+    v(i)=tnow-tlast(i)
+    tlast(i)=tnow
+  end do
+  v(nl+1)=sum(v(1:nl))
+  v(nl+2)=twait
+#ifdef RT
+  v(nl+3)=dble(sfw_cool_loopmax)
+  v(nl+4)=dble(sfw_cool_loopsum)
+  sfw_cool_loopmax=0
+  sfw_cool_loopsum=0
+#endif
+  pin(1,:)=v
+  pin(2,:)=dble(myid)
+  call MPI_ALLREDUCE(pin,pout,nv,MPI_2DOUBLE_PRECISION,MPI_MAXLOC,MPI_COMM_WORLD,mpi_err)
+  call MPI_ALLREDUCE(v,vsum,nv,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,mpi_err)
+  if(myid/=1)return
+  vsum=vsum/dble(ncpu)
+
+  if(.not.allocated(rank_last))then
+    allocate(rank_last(1:nlevelmax),rank_last_cool(1:nlevelmax))
+    rank_last=0
+    rank_last_cool=0
+  end if
+  itop=1
+  excmax=-1d0
+  do i=1,nl
+    exc=pout(1,i)-vsum(i)
+    acc_avg(i)=acc_avg(i)+vsum(i)
+    acc_exc(i)=acc_exc(i)+exc
+    if(exc>excmax)then
+      excmax=exc
+      itop=i
+    end if
+  end do
+  ntop(itop)=ntop(itop)+1
+  ncall=ncall+1
+  acc_wait=acc_wait+vsum(nl+2)
+  acc_tot_avg=acc_tot_avg+vsum(nl+1)
+  acc_tot_exc=acc_tot_exc+pout(1,nl+1)-vsum(nl+1)
+  if(nint(pout(2,nl+1))==rank_last(ilevel))nsame=nsame+1
+  if(nint(pout(2,1))==rank_last_cool(ilevel))nsame_cool=nsame_cool+1
+  rank_last(ilevel)=nint(pout(2,nl+1))
+  rank_last_cool(ilevel)=nint(pout(2,1))
+
+  if(.not.opened)then
+    call get_environment_variable('PBS_JOBID',jobid,lenv)
+    if(lenv<=0)call get_environment_variable('SLURM_JOB_ID',jobid,lenv)
+    if(lenv>0)then
+      idot=index(jobid,'.')
+      if(idot>1)jobid=jobid(1:idot-1)
+      fname='sf_wait_steps_'//trim(jobid)//'.dat'
+    else
+      fname='sf_wait_steps.dat'
+    end if
+    open(newunit=ilun,file=fname,form='formatted',position='append')
+    write(ilun,'(a)')'# times in ms: nstep level wait_avg wait_max comp_avg comp_max rank cool_avg cool_max rank'// &
+         ' loopmax rank loopsum_avg loopsum_max itop top_avg top_max'
+    do i=1,nl
+      write(ilun,'(a,i2,1x,a)')'# timer ',i,trim(dl(i))
+    end do
+    opened=.true.
+  end if
+  write(ilun,'(i9,i3,2f9.2,2f9.2,i5,2f9.2,i5,i8,i5,2es10.3,i3,2f9.2)')nstep,ilevel, &
+       1d3*vsum(nl+2),1d3*pout(1,nl+2),1d3*vsum(nl+1),1d3*pout(1,nl+1),nint(pout(2,nl+1)), &
+       1d3*vsum(1),1d3*pout(1,1),nint(pout(2,1)),nint(pout(1,nl+3)),nint(pout(2,nl+3)), &
+       vsum(nl+4),pout(1,nl+4),itop,1d3*vsum(itop),1d3*pout(1,itop)
+  if(mod(ncall,2000_8)==0)flush(ilun)
+#endif
+end subroutine sf_wait_diag
 !=======================================================================
 subroutine timer_ranks_filename(istep,fileloc2)
   ! timer_ranks_<job id>[_n<istep>].dat; the job id is PBS_JOBID (digits before

@@ -46,6 +46,7 @@ subroutine star_formation(ilevel)
   real(dp),dimension(1:3)::xoff,xbar
   real(dp)::birth_epoch,factG
   real(kind=8)::mlost_all,mtot_all
+  real(kind=8)::sfw_t0   ! timer_sf_wait: time spent in the barrier
 #ifndef WITHOUTMPI
   real(kind=8)::mlost,mtot
 #endif
@@ -806,7 +807,12 @@ subroutine star_formation(ilevel)
   ! A barrier with its own label separates that waiting from the cost of the reductions themselves.
   if(timer_sf_wait)then
     call timer('sf - wait','start')
+    sfw_t0=MPI_WTIME()
     call MPI_BARRIER(MPI_COMM_WORLD,info)
+    sfw_t0=MPI_WTIME()-sfw_t0
+    ! per-step record of what the ranks were waiting for (update_time.f90)
+    call timer('sf - diag','start')
+    call sf_wait_diag(ilevel,sfw_t0)
   end if
 #endif
   call timer('sf - reduce','start')

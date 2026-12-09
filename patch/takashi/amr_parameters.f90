@@ -109,7 +109,7 @@ module amr_parameters
   ! a level with nsubcycle=2 takes its finer level in one step when no finer level needs a shorter step than its
   ! own, so a coarse level with a short time step (hot SN bubble) no longer forces the fine levels down by 2**n.
   logical::dynamic_subcycle=.false.
-  logical::timer_sf_wait=.false.          ! diagnostic: MPI_BARRIER (timer 'sf - wait') before the reductions of star_formation, to split waiting from the cost of the reductions; with sf_fg also splits 'star formation' of star_formation_fg into 'sf - summary/log open/lists/cells/candidates/finish/log close'
+  logical::timer_sf_wait=.false.          ! diagnostic: MPI_BARRIER (timer 'sf - wait') before the reductions of star_formation + per-step record sf_wait_steps_<job>.dat (sf_wait_diag); with sf_fg also splits 'star formation' of star_formation_fg into 'sf - summary/log open/lists/cells/candidates/finish/log close'
   logical::omp_rho=.true.                  ! OpenMP: thread rho_fine (multipole_fine, cic_from_multipole, particle CIC; the additions stay serial and ordered)
   logical::omp_flag=.true.                 ! OpenMP: thread the refinement flags (hydro_flag, smooth_fine)
   integer,parameter::omp_mg_mingrid=256    ! levels with fewer active grids on this rank are solved serially
