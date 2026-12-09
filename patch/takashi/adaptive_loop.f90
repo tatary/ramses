@@ -216,6 +216,14 @@ subroutine adaptive_loop
         tot_pt = tot_pt + 1
         write(*,'(a,f8.2,a,f12.2,a,f12.2,a)')' Time elapsed since last coarse step:', &
         & tt2-tt1,' s',muspt_this_step,' mus/pt',muspt/max(tot_pt,1),' mus/pt (av)'
+        ! TO ADDED 2026-12-09 (dynamic_subcycle): steps each level took in this coarse step, levelmin first
+        ! (product of nsubcycle when no level was taken in one step)
+        if(dynamic_subcycle)then
+          do ilevel=nlevelmax,levelmin,-1
+            if(nstep_level(ilevel)>0)exit
+          end do
+          write(*,'(a,i3,a,i3,a,*(1x,i0))')' Steps per level',levelmin,' -',ilevel,':',nstep_level(levelmin:ilevel)
+        end if
         call writemem(real_mem_tot)
         write(*,*)'Total running time:', NINT((tt2-tstart)*100.0)*0.01,'s'
       endif
