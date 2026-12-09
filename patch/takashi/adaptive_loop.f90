@@ -207,7 +207,9 @@ subroutine adaptive_loop
         if (tot_pt==0) muspt=0 ! dont count first timestep
         n_step = int(numbtot(1,levelmin),kind=8)*twotondim
         do ilevel=levelmin+1,nlevelmax
-          n_step = n_step + int(numbtot(1,ilevel),kind=8)*product(nsubcycle(levelmin:ilevel-1))*(twotondim-1)
+          ! TO MODIFIED 2026-12-09: the steps actually taken (was product(nsubcycle(levelmin:ilevel-1)); the same
+          ! unless dynamic_subcycle)
+          n_step = n_step + int(numbtot(1,ilevel),kind=8)*nstep_level(ilevel)*(twotondim-1)
         enddo
         muspt_this_step = (tt2-tt1)*1e6/n_step*ncpu
         muspt = muspt + muspt_this_step

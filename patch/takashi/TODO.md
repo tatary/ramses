@@ -1279,6 +1279,21 @@ grid 数だけでは CG/MG のどちらが速いか決まらない (CG の反復
   IR 群へ移す量 (UV・可視のダスト吸収分と IR の再放出) は吸収後の光子数で数える (以前はガスが吸収した光子もダストの分に数えていた)。
 - やり残し: 群 1 に星の近赤外が入る、TR に CMB の下限が無い。本番の分解能・`rt_skip_convergence=.false.` での計算時間は未測定。
 
+## 3e. 実行時に選ぶサブサイクル `dynamic_subcycle` (2026-12-09、既定 .false.)
+
+SN の泡の中の粗い level (例: level 14、7e8 K) が律速のとき、`nsubcycle=2` の固定だと level 23 が必要な刻みの
+1/18 まで巻き添えで短くなる。`dynamic_subcycle=.true.` (`&RUN_PARAMS`) は、各 level が自分だけで要る刻み
+`dt_own` (`newdt_fine` の直後、粗い level からの制限の前) を覚えておき、`amr_step` の再帰の直前に
+`dtnew(ilevel) <= min_i 2**n * dt_own(i)` (i は細かい level、n は間の `nsubcycle=2` の数) なら
+`nsub_now(ilevel)=1` にする。`nsubcycle` は上限のまま (`load_balance` の cost と `adaptive_loop` の表示は `nsubcycle`)。
+
+- 確認済み: 切で `sedov3d_amr.nml` が変更前と bit 一致。入で、細かい level が律速の Sedov と RT 律速の
+  `stromgren_amr.nml` (`nsubcycle=2,2,2`) は切と bit 一致 (常に 2 が選ばれる)。爆発を levelmin に置き冷たい隅を
+  level 7 まで強制細分化した Sedov では fine step 120 → 32 で同じ時刻、`hydro_stats.py` の値は全桁一致。
+- 未確認: 重力・粒子・sink・星形成・SN のある本番設定での実行 (コードを読んだ限り `icount` と
+  `nsub_now` を使う箇所は 1 と 2 の両方に対応済み)。熱い領域が細分化境界をまたぐ場合の精度。restart 直後の
+  1 coarse step は `dt_own` が無いので固定のサブサイクルになる。
+
 ## 4. 運用上のメモ
 
 - **restart ファイルの保護 (2026-11-16、patch/ks から移植)**: `dump_restart` (`output_amr.f90`) は `output_restart.tmp/` に書き、全ランクが

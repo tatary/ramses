@@ -95,7 +95,7 @@ subroutine flag_fine(ilevel,icount)
 
   ! In case of adaptive time step ONLY, check for refinement rules.
   if(ilevel>levelmin)then
-     if(icount<nsubcycle(ilevel-1))then
+     if(icount<nsub_now(ilevel-1))then   ! TO MODIFIED 2026-12-09 (dynamic_subcycle): was nsubcycle
         call ensure_ref_rules(ilevel)
      end if
   end if

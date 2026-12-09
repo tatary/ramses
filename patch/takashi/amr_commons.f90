@@ -54,6 +54,12 @@ module amr_commons
   real(dp),dimension(1:MAXLEVEL)::dtold,dtnew ! Time step at each level
   real(dp),dimension(1:MAXLEVEL)::rho_max     ! Maximum density at each level
   integer ,dimension(1:MAXLEVEL)::nsubcycle=2 ! Subcycling at each level
+  ! TO ADDED 2026-12-09 (dynamic_subcycle): nsub_now = subcycling in use between a level and the next finer one
+  ! (= nsubcycle unless dynamic_subcycle); dt_own = time step each level asked for at its last step (newdt_fine,
+  ! before the limit from the coarser level; 0 = not stepped yet).
+  integer ,dimension(1:MAXLEVEL)::nsub_now=2
+  real(dp),dimension(1:MAXLEVEL)::dt_own=0
+  integer ,dimension(1:MAXLEVEL)::nstep_level=0 ! steps each level took in the current coarse step (for mus/pt)
 
   ! Pointers for each level linked list
   integer,allocatable,dimension(:,:)::headl

@@ -29,6 +29,7 @@ recursive subroutine amr_step(ilevel,icount)
   ! unless you check all consequences first.                          !
   !-------------------------------------------------------------------!
   integer::i,idim,ivar,icpu,j,iskip
+  real(dp)::dt_req,sub_fac   ! dynamic_subcycle
 #ifdef SOLVERmhd
   logical::mhd_feedback_active_tot
 #endif
@@ -39,6 +40,10 @@ recursive subroutine amr_step(ilevel,icount)
   if(numbtot(1,ilevel)==0)return
 
   if(verbose)write(*,999)icount,ilevel
+
+  ! TO ADDED 2026-12-09: count the steps of each level in this coarse step (mus/pt in adaptive_loop)
+  if(ilevel==levelmin)nstep_level=0
+  nstep_level(ilevel)=nstep_level(ilevel)+1
 
   !ugvtk (merge_ks, patch/ks): save phi_sync_for_output only in the first cycle
   if(ilevel==levelmin) then
@@ -362,8 +367,9 @@ recursive subroutine amr_step(ilevel,icount)
   !----------------------
   call timer('courant','start')
   call newdt_fine(ilevel)
+  dt_own(ilevel)=dtnew(ilevel)   ! TO ADDED 2026-12-09 (dynamic_subcycle): what this level needs by itself
   if(ilevel>levelmin)then
-    dtnew(ilevel)=MIN(dtnew(ilevel-1)/real(nsubcycle(ilevel-1)),dtnew(ilevel))
+    dtnew(ilevel)=MIN(dtnew(ilevel-1)/real(nsub_now(ilevel-1)),dtnew(ilevel))
   end if
 
   ! Set unew equal to uold
@@ -380,8 +386,24 @@ recursive subroutine amr_step(ilevel,icount)
   ! Recursive call to amr_step
   !---------------------------
   if(ilevel<nlevelmax)then
+    ! TO ADDED 2026-12-09 (dynamic_subcycle): a finer level i can run 2**n times per step of level ilevel+1 (n =
+    ! number of levels with nsubcycle=2 in between), so ilevel+1 has to step at most at dt_req = min_i 2**n*dt_own(i).
+    ! If the step of this level is already that short, one step of ilevel+1 is enough. dt_own is the value of the
+    ! previous step of each level; the fresh newdt_fine still limits every level (and shortens this step, as
+    ! always), so a stale value costs efficiency, not stability.
+    nsub_now(ilevel)=nsubcycle(ilevel)
+    if(dynamic_subcycle.and.nsubcycle(ilevel)==2.and.numbtot(1,ilevel+1)>0)then
+      dt_req=huge(1.0_dp)
+      sub_fac=1.0_dp
+      do i=ilevel+1,nlevelmax
+        if(numbtot(1,i)==0)exit
+        dt_req=min(dt_req,sub_fac*dt_own(i))   ! dt_own=0 (level not stepped yet) keeps nsubcycle
+        sub_fac=sub_fac*nsubcycle(i)
+      end do
+      if(dtnew(ilevel)<=dt_req)nsub_now(ilevel)=1
+    end if
     if(numbtot(1,ilevel+1)>0)then
-      if(nsubcycle(ilevel)==2)then
+      if(nsub_now(ilevel)==2)then
         call amr_step(ilevel+1,1)
         call amr_step(ilevel+1,2)
       else
@@ -691,7 +713,7 @@ recursive subroutine amr_step(ilevel,icount)
     !-------------------------------
     if(ilevel>levelmin)then
       vsold(1:nsink,1:ndim,ilevel-1)=vsnew(1:nsink,1:ndim,ilevel-1)
-      if(nsubcycle(ilevel-1)==1)vsnew(1:nsink,1:ndim,ilevel-1)=vsnew(1:nsink,1:ndim,ilevel)
+      if(nsub_now(ilevel-1)==1)vsnew(1:nsink,1:ndim,ilevel-1)=vsnew(1:nsink,1:ndim,ilevel)
       if(icount==2)vsnew(1:nsink,1:ndim,ilevel-1)= &
         (vsold(1:nsink,1:ndim,ilevel)*dtold(ilevel)+vsnew(1:nsink,1:ndim,ilevel)*dtnew(ilevel))/ &
         (dtold(ilevel)+dtnew(ilevel))
@@ -714,7 +736,7 @@ recursive subroutine amr_step(ilevel,icount)
   ! Update coarser level time-step
   !-------------------------------
   if(ilevel>levelmin)then
-    if(nsubcycle(ilevel-1)==1)dtnew(ilevel-1)=dtnew(ilevel)
+    if(nsub_now(ilevel-1)==1)dtnew(ilevel-1)=dtnew(ilevel)
     if(icount==2)dtnew(ilevel-1)=dtold(ilevel)+dtnew(ilevel)
   end if
 

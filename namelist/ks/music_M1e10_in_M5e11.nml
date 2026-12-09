@@ -15,6 +15,7 @@ sink=.true.                    ! bhpop3: Pop III 残骸から BH sink (sf_fg な
 nrestart=0
 nremap=1
 nsubcycle=5*1,20*2
+dynamic_subcycle=.true.          ! 2026-12-09: 細かい level が短い刻みを要らないときはその段を 1 回で進める (nsubcycle は上限; TODO.md 3e)
 ncontrol=1
 verbose=.false.
 cost_weighting=.true.
