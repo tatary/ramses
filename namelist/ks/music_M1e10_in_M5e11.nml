@@ -233,6 +233,7 @@ cloudy_metal_file='cloudy/cloudy_excess_metal_cooling.bin'
 attn_after_chem=.true.
 isH2Katz=.true.                ! ks の H2 化学 (H- 経路の生成、GA08 の衝突解離、15.2 eV、Baczynski の断面積; 移植済み)
 relax_x_by_ne=.true.           ! ks の xHI 10% 則の MIN 形 (修正 F) に相当; こちらは H/He の全種に適用
+rt_Fp_floor=1d-3               ! 2026-12-10: 流束の subcycle 判定の下限 (c*N に対する比; 0 で従来どおり)。ほぼ等方な放射場での無駄な反復を止める (docs/rt_fp_floor.md)
 ! LW 群の自己遮蔽 (方針 3 で移植済み; ks の isH2Katz + LW_ss_wgh + LW_abs_thin + LW_abs_atom + LW_ss_from_incident_surface_yH2 に対応)
 LWgroup=2                      ! LW 群 (11.2-13.6 eV)
 LW_ss_model='WGH19'            ! ks の LW_ss_wgh=.true.
