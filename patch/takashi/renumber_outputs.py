@@ -17,7 +17,8 @@
     (amr_N.out*, hydro_N.out*, ..., info_N.txt, stars_N.out*, timer_N.txt, ...)、
     amr_N.out* の中の ifout (= N+1; 9 番目のレコード)。
  4. output_restart/ と output_restart.prev/ の amr_restart.out* の ifout (次に書く出力番号) を
-    外した数だけ減らす。再開したランは詰めた後の番号の続きから書く。
+    外した数だけ減らす。再開したランは詰めた後の番号の続きから書く。同じ値を書いた ifout.txt
+    (dump_restart が書く控え; コードは読まない) も合わせて直す。
 
 最後の出力は外せない (restart のときに stars_restart.out* が直前の出力の stars を置き換えるので、
 足したイベントが消える)。解析結果 (ハローカタログや図) の番号はこのスクリプトでは変えない。
@@ -54,15 +55,18 @@ def ifout_offset(path):
     """amr ファイルの ifout の (ファイル内の位置, バイト順, noutput, iout, ifout)"""
     with open(path, 'rb') as f:
         head = f.read(4)
+        if len(head) != 4:
+            raise RuntimeError('%s: empty or truncated' % path)
         order = '<' if struct.unpack('<i', head)[0] == 4 else '>'
         f.seek(0)
         for i in range(1, IFOUT_RECORD + 1):
-            n = struct.unpack(order + 'i', f.read(4))[0]
+            lead = f.read(4)
+            n = struct.unpack(order + 'i', lead)[0] if len(lead) == 4 else -1
             pos = f.tell()
-            data = f.read(n)
-            tail = struct.unpack(order + 'i', f.read(4))[0]
-            if n != tail or len(data) != n:
-                raise RuntimeError('%s: record %d is broken' % (path, i))
+            data = f.read(n) if 0 <= n <= 4096 else b''
+            trail = f.read(4)
+            if n < 0 or len(data) != n or len(trail) != 4 or struct.unpack(order + 'i', trail)[0] != n:
+                raise RuntimeError('%s: record %d is broken (empty or truncated file?)' % (path, i))
         if n != 12:
             raise RuntimeError('%s: record %d has %d bytes, expected 12 (noutput, iout, ifout)' % (path, i, n))
         noutput, iout, ifout = struct.unpack(order + '3i', data)
@@ -165,6 +169,29 @@ def main():
         if clash:
             sys.exit('empty output_%05d is in the way of the renumbering: remove it first (rmdir)' % clash[0])
 
+    # 何かを変える前に、書き換える amr ファイルを全部検査する (途中で止まって半端な状態にしないため)
+    try:
+        for n in nums:
+            if n in remove or new_of[n] == n:
+                continue
+            for d, f in walk_files(os.path.join(run, 'output_%05d' % n)):
+                if re.match(r'^amr_%05d\.out\d+$' % n, f):
+                    set_ifout(os.path.join(d, f), new_of[n] + 1, expect=n + 1, apply=False)
+        for name in ('output_restart', 'output_restart.prev'):
+            vals = set()
+            for d, f in walk_files(os.path.join(run, name)):
+                if re.match(r'^amr_restart\.out\d+$', f):
+                    vals.add(ifout_offset(os.path.join(d, f))[4])
+            if len(vals) > 1:
+                raise RuntimeError('%s: amr_restart.out* disagree on ifout: %s' % (name, sorted(vals)))
+            txt = os.path.join(run, name, 'ifout.txt')
+            if vals and os.path.exists(txt):
+                with open(txt) as h:
+                    if int(h.read().split()[0]) not in vals:
+                        raise RuntimeError('%s: ifout.txt differs from amr_restart.out* (%d)' % (name, vals.pop()))
+    except (RuntimeError, ValueError, IndexError) as e:
+        sys.exit('check failed, nothing changed: %s' % e)
+
     # 1, 2: stars を直前の残す出力へ足して、外す出力を removed_outputs/ へ
     for k in remove:
         p = max(n for n in new_of if n < k)
@@ -222,6 +249,15 @@ def main():
                   % (name, old, new, cnt, new))
         if not seen:
             print('%s: no amr_restart.out* found' % name)
+        txt = os.path.join(top, 'ifout.txt')
+        if os.path.exists(txt):
+            with open(txt) as h:
+                old = int(h.read().split()[0])
+            new = old - len([k for k in remove if k < old])
+            print('%s: ifout.txt %d -> %d' % (name, old, new))
+            if apply:
+                with open(txt, 'w') as h:
+                    h.write('%12d\n' % new)
 
     print('done' if apply else 'dry run: nothing changed')
 
