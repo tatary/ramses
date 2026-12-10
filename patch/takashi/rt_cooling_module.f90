@@ -711,8 +711,9 @@ CONTAINS
             call reduce_flux(dFp_save(:,igroup),dNp_save(igroup)*rt_c_cgs)
 
             do idim=1,nDim
+              ! TO MODIFIED 2026-12-10: + rt_Fp_floor*c*Np (0 by default; rt_parameters.f90)
               dUU = ABS(dFp_save(idim,igroup)-Fp(idim,igroup,icell))           &
-                / (ABS(Fp(idim,igroup,icell))+Fp_MIN) * one_over_Fp_FRAC
+                / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell))) * one_over_Fp_FRAC
               if(.not.rt_skip_convergence) then
                 if(.not. (dUU .le. 1d0)) then
                   code=2 ;   RETURN                     ! ddt(icell) too big
@@ -847,8 +848,9 @@ CONTAINS
             call reduce_flux(dFp(:,igroup),dNp(igroup)*rt_c_cgs)
 
             do idim=1,nDim
+              ! TO MODIFIED 2026-12-10: + rt_Fp_floor*c*Np (0 by default; rt_parameters.f90)
               dUU = ABS(dFp(idim,igroup)-Fp(idim,igroup,icell))           &
-                / (ABS(Fp(idim,igroup,icell))+Fp_MIN) * one_over_Fp_FRAC
+                / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell))) * one_over_Fp_FRAC
               if(.not. (dUU .le. 1d0)) then
                 code=2 ;   RETURN                     ! ddt(icell) too big
               endif

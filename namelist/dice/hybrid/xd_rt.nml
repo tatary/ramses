@@ -139,6 +139,7 @@ sedprops_update=1              ! how often to up mean energies and cross section
 attn_after_chem=.true.         ! absorption will be estimated after chemistry
 rt_skip_convergence=.false.
 relax_x_by_ne=.false.           ! .true.: also accept a subcycle step when the electron budget barely moves (xHI/xHII/xHe tests)
+rt_Fp_floor=1d-3                ! 流束の subcycle 判定の下限 (c*N に対する比; 0 で従来どおり)。ほぼ等方な放射場での無駄な反復を止める (docs/rt_fp_floor.md)
 /
 
 &RT_GROUPS

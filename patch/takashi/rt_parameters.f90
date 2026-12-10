@@ -84,6 +84,11 @@ module rt_parameters
   logical::rt_skip_convergence=.false. ! skip convergence check for the photon density and fluxes !
   logical::attn_new_abund=.false.      ! with attn_after_chem: attenuate with the abundances after the chemistry update (as ks) instead of before !
   logical::relax_x_by_ne=.false.       ! relax the xHI/xHII/xHe subcycle tests using the electron budget (TO ADDED) !
+  ! TO ADDED 2026-12-10: floor of the flux in the subcycle test of the photon flux (code=2), in units of c_red*Np of
+  ! the group. The test compares the change of every flux component with |Fp|+Fp_MIN+rt_Fp_floor*c_red*Np; with 0
+  ! (default, previous behaviour) a component that is negligible against c_red*Np (near-isotropic radiation) halves
+  ! the step whenever it changes by half of itself (docs/rt_fp_floor.md).
+  real(dp)::rt_Fp_floor=0d0
   ! LW self-shielding of the H2 photodissociation (ported from patch/ks 2026-11-12, docs/merge_ks.md 方針 3).
   ! Default: off (upstream Nickerson+2018 behaviour, bit-identical).
   logical::sec_ion=.false.             ! secondary ionisation and heating by photo-electrons (Ricotti+2002 fits, from patch/ks):
