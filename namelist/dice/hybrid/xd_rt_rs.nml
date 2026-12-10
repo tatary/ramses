@@ -67,7 +67,8 @@ slope_type=1           ! recommended by Romain for cosmological simulations
 scheme='muscl'         ! don't change
 riemann='hllc'         ! reimann solver
 pressure_fix=.true.    ! recommended by Romain for cosmological simulations
-pressure_fix_cond=1
+pressure_fix_cond=3     ! mode 1 + thermal-fraction gate (MUSIC の namelist と同じ; 2026-12-10)
+pressure_fix_eta=0.05   ! mode 3 の閾値: 熱エネルギー / 全エネルギー (既定値)
 beta_fix=0.5           ! recommended by Romain for cosmological simulations
 !pressure_fix_maxMach=10.0
 /
