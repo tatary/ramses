@@ -44,7 +44,7 @@ noutput=1
 dtexpout_Myr=5.0               !TO ks の dtexpout_Myr=5 と同じ間隔: 開始 (aexp_ini) からの固有時間で 5 Myr ごとに出力 (移植 2026-11-27)
 foutput=1000000
 walltime_hrs=23.5              !TO ks の maxruntime=23.5
-minutes_dump=60                !TO walltime_hrs の 60 分前を過ぎた最初の coarse step の終わりに restart を書いて止まる (判定は coarse step ごと; coarse step 1 回が 20 分を超え得るので 30 -> 60, 2026-12-11)
+minutes_dump=30                !TO walltime_hrs の 30 分前を過ぎた最初の coarse step の切れ目で restart を書いて止まる。job の上限は 24 時間 (walltime_hrs=23.5 の先にもう 30 分ある) ので、coarse step 1 回が 50 分近くになるまでは 30 分で足りる (2026-12-11)
 restart_hrs=1.0
 !KS fout_xa=-1
 !KS fout_cb=-1
