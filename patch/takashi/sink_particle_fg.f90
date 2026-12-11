@@ -48,7 +48,7 @@ subroutine create_sink_fg
   ! -accretion routine is called (with on_creation=.true.)
   !----------------------------------------------------------------------------
 
-  integer::ilevel,ivar
+  integer::ilevel
   real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(dp):: scale_m !KS DEBUG
 
@@ -236,9 +236,13 @@ subroutine create_sink_fg
   if(hydro)then
     do ilevel=nlevelmax,levelmin,-1
       call upload_fine(ilevel)
-      do ivar=1,nvar
-        call make_virtual_fine_dp(uold(1,ivar),ilevel)
-      end do
+      ! TO MODIFIED 2026-12-11: all variables in one message per neighbour instead of one per variable (same
+      ! values; this sweep over all levels runs on every coarse step)
+#ifdef SOLVERmhd
+      call make_virtual_fine_dp_nv(uold,nvar+3,1,nvar,ilevel)
+#else
+      call make_virtual_fine_dp_nv(uold,nvar,1,nvar,ilevel)
+#endif
       ! Update boundaries
       if(simple_boundary)call make_boundary_hydro(ilevel)
     end do
