@@ -724,6 +724,9 @@ recursive subroutine amr_step(ilevel,icount)
     !---------------
 #if NDIM==3
     if(ilevel==levelmin)then
+      ! separate label: create_sink(_fg) runs once per coarse step and sweeps all levels (particle trees, accretion
+      ! zones, upload + ghost exchange of all variables); 'sinks' is then the per-level-step part
+      call timer('sinks - create','start')
       if(sf_fg)then
         call create_sink_fg
       else
