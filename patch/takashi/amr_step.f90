@@ -657,6 +657,7 @@ recursive subroutine amr_step(ilevel,icount)
       call star_formation(ilevel)
     end if
   end if
+  if(timer_sf_wait.and.sf_fg)call timer('sf - after','start') ! diagnostic (see star_formation_fg)
 #endif
   !---------------------------------------
   ! Update physical and virtual boundaries

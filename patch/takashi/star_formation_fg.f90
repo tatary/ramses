@@ -223,6 +223,10 @@ subroutine star_formation_fg(ilevel)
 !(KS ADDED) for DM-only simulation
 #ifdef RT
 
+  ! TO ADDED 2026-12-11 (timer_sf_wait): 'star formation' was 12.5% of the wall time although nothing heavy runs
+  ! under it; split it: 'star formation' = from amr_step to this line (the call itself), 'sf - entry' = from here to
+  ! the summary / the return / the log open, 'sf - after' (amr_step) = after the return
+  if (timer_sf_wait) call timer('sf - entry','start')
   !some of the following lines are commented out for test problems (KS MODIFIED)
   if(numbtot(1,ilevel)==0) return
   !if(.not. hydro)return    !KS COMMENT OUT
@@ -624,13 +628,14 @@ subroutine star_formation_fg(ilevel)
   ! into 'sf - summary' (levelmin), 'sf - log open', 'sf - lists' (active SFC / Pop III lists), 'sf - cells'
   ! (primitive variables + cell loop), 'sf - candidates' (candidate lists, new particles, depletion) and
   ! 'sf - finish', 'sf - log close'; a barrier ('sf - wait') before the first collective of the summary and of the lists takes
-  ! the waiting for the slowest rank out of them. What stays in 'star formation' is the entry of every call.
+  ! the waiting for the slowest rank out of them. What stays in 'star formation' is the call itself (2026-12-11:
+  ! 'sf - entry' and 'sf - after', see the top of the routine).
   !output summary if ilevel == levelmin (KS ADDED)
   if (ilevel == levelmin) then
     call sf_timer_wait
     if (timer_sf_wait) call timer('sf - summary','start')
     call star_formation_summary()
-    if (timer_sf_wait) call timer('star formation','start')
+    if (timer_sf_wait) call timer('sf - entry','start')
   end if
 
   !output SFC at given age (KS ADDED) <- THIS SUBROUTINE IS NOW CALLED IN output_analysis_data
