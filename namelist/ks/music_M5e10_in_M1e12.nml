@@ -14,7 +14,7 @@ rt=.true.
 sink=.true.                    ! bhpop3: Pop III 残骸から BH sink (sf_fg なので sink_particle_fg.f90)
 nrestart=0
 nremap=1
-nsubcycle=6*1,21*2
+nsubcycle=2*1,25*2               ! 2026-12-11: level 10-13 も 2 (以前は 6*1)。dynamic_subcycle で細かい側の段数が減った分、coarse step を最大 16 倍 (実時間 30 分以内が目安) まで延ばして coarse step ごとの固定費を薄める
 dynamic_subcycle=.true.          ! 2026-12-09: 細かい level が短い刻みを要らないときはその段を 1 回で進める (nsubcycle は上限; TODO.md 3e)
 ncontrol=1
 verbose=.false.
@@ -44,6 +44,7 @@ noutput=1
 dtexpout_Myr=5.0               !TO ks の dtexpout_Myr=5 と同じ間隔: 開始 (aexp_ini) からの固有時間で 5 Myr ごとに出力 (移植 2026-11-27)
 foutput=1000000
 walltime_hrs=23.5              !TO ks の maxruntime=23.5
+minutes_dump=60                !TO walltime_hrs の 60 分前を過ぎた最初の coarse step の終わりに restart を書いて止まる (判定は coarse step ごと; coarse step 1 回が 20 分を超え得るので 30 -> 60, 2026-12-11)
 restart_hrs=1.0
 !KS fout_xa=-1
 !KS fout_cb=-1
