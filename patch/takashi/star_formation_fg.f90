@@ -111,6 +111,8 @@ subroutine star_formation_fg(ilevel)
 
   !KS
   integer,save :: ifirst = 0 !KS ADDED (for prcedures at first call)
+  ! TO ADDED 2026-12-12: flag3 holds a non-zero value (set at nlevelmax below); it is zeroed at the next call only then
+  logical,save :: flag3_dirty = .false.
   real(dp),parameter :: Xhydrogen = 0.76  !(KS MEMO) hydrogen mass fraction (DO NOT CHANGE X (or XH) using namelist file)
   real(dp),parameter :: yHe = 0.25d0*(1d0-Xhydrogen)/Xhydrogen  !(KS MEMO) ratio of helium nuclei and hydrogen nuceli
   real(dp),parameter :: tff0_sec = sqrt(3.*twopi/2./(32.*mH/Xhydrogen*6.67d-8)) !free-fall time [sec] for gas with d*scale_nH = 1cm-3
@@ -246,7 +248,14 @@ subroutine star_formation_fg(ilevel)
     current_time=t
   endif
   zcurr=1d0/aexp-1d0 ! to use Hirano+ 2014
-  flag3=0
+  ! TO MODIFIED 2026-12-12: was "flag3=0" at every call of every level. flag3 is (0:ncell) (179 MB in
+  ! music_M1e10_in_M5e11) and the routine is called at every level step, so this line alone was 16% of the wall
+  ! time (timer 'sf - entry': 16.5 ms x 2.6e5 calls, the same on all ranks). flag3 is set and read at nlevelmax
+  ! only, and non-zero only in the cells of Pop III candidates: zero it only after such a call. Same results.
+  if(flag3_dirty)then
+    flag3=0
+    flag3_dirty=.false.
+  end if
   !! KS
   scale_pc=scale_l/3.08568d18
 
@@ -1465,7 +1474,10 @@ subroutine star_formation_fg(ilevel)
         ! Store nstar in array flag2
         flag2(ind_cell(i))=nstar(i)
         ! Store pop3 star mass
-        if(ilevel.eq.nlevelmax)flag3(ind_cell(i))=mpop3imf(i)
+        if(ilevel.eq.nlevelmax)then
+          flag3(ind_cell(i))=mpop3imf(i)
+          if(mpop3imf(i)/=0d0)flag3_dirty=.true.   ! TO ADDED 2026-12-12 (see flag3_dirty)
+        end if
       end do
     end do !ind=1,twotondim
   end do !igrid=1,ncache,nvector
