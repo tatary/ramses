@@ -323,6 +323,8 @@ module amr_parameters
   real(dp) :: pop3_ESN = 1d50      ! Pop III SN energy [erg] for pop3_model 1/2 (ks production 3d52); other models: Wise+2012 by mass
   logical  :: SN_reservoir = .false.   ! store the SN heat and release it into a cooling-radius sphere (volume weighted) before the next refinement
   logical  :: SN_radius_search = .false. ! evaluate/log the SN injection radii (set by SN_reservoir)
+  logical  :: wind_ejecta_sphere = .false. ! batched winds: the wind mass and metals of the packet-emitting particles leave with the packets, into the same sphere (docs/sn_ejecta_sphere.md)
+  logical  :: SN_ejecta_sphere = .false. ! Pop III SN: ejecta mass, metals and momentum go into the same sphere as the SN heat (docs/sn_ejecta_sphere.md)
   real(dp) :: Ncell_SN_max = 4d0   ! radius search cap: r_max = Ncell_SN_max * host dx
   ! Temperature cap of the SN sphere (2026-12-07): when the hottest cell of the chosen sphere would be heated by more
   ! than SN_dT_max [K] (SNe inside old bubbles, where the sphere stops at r_max long before the cooling radius), the

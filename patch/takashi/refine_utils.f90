@@ -27,7 +27,7 @@ end subroutine refine
 subroutine refine_coarse
   use amr_commons
   use mpi_mod
-  use sn_energy_reservoir, only: sn_pending, sn_pending_coolstop !FG feedback (merge_ks)
+  use sn_energy_reservoir, only: sn_pending, sn_pending_coolstop, virtual_sn_ejecta !FG feedback (merge_ks)
   implicit none
 #ifndef WITHOUTMPI
   integer::info
@@ -43,6 +43,7 @@ subroutine refine_coarse
 
   if(allocated(sn_pending))call make_virtual_fine_dp(sn_pending(1),1) !FG feedback (merge_ks)
   if(allocated(sn_pending_coolstop))call make_virtual_fine_dp(sn_pending_coolstop(1),1)
+  call virtual_sn_ejecta(1) ! SN_ejecta_sphere
   if(verbose)write(*,*)'  Entering refine_coarse'
 
   ! Constants
@@ -340,7 +341,7 @@ subroutine refine_fine(ilevel)
   use amr_commons
   use tracer_utils
   use mpi_mod
-  use sn_energy_reservoir, only: sn_pending, sn_pending_coolstop !FG feedback (merge_ks)
+  use sn_energy_reservoir, only: sn_pending, sn_pending_coolstop, virtual_sn_ejecta !FG feedback (merge_ks)
   implicit none
 #ifndef WITHOUTMPI
   integer::info
@@ -374,6 +375,7 @@ subroutine refine_fine(ilevel)
     call make_virtual_fine_dp(sn_pending(1),ilevel+1)
     call make_virtual_fine_dp(sn_pending_coolstop(1),ilevel)
     call make_virtual_fine_dp(sn_pending_coolstop(1),ilevel+1)
+    call virtual_sn_ejecta(ilevel); call virtual_sn_ejecta(ilevel+1) ! SN_ejecta_sphere
   endif
   if(verbose)write(*,111)ilevel
 

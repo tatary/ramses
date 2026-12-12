@@ -4,7 +4,7 @@
 !#########################################################################
 subroutine load_balance
   use amr_commons
-  use sn_energy_reservoir, only: sn_pending, sn_pending_coolstop !FG feedback (merge_ks)
+  use sn_energy_reservoir, only: sn_pending, sn_pending_coolstop, virtual_sn_ejecta !FG feedback (merge_ks)
   use pm_commons
   use hydro_commons, ONLY: nvar
 #ifndef WITHOUTMPI
@@ -91,6 +91,7 @@ subroutine load_balance
 #endif
         if(allocated(sn_pending))call make_virtual_fine_dp(sn_pending(1),ilevel) !FG feedback (merge_ks)
         if(allocated(sn_pending_coolstop))call make_virtual_fine_dp(sn_pending_coolstop(1),ilevel)
+        call virtual_sn_ejecta(ilevel) ! SN_ejecta_sphere
         if(momentum_feedback>0)then
            call make_virtual_fine_dp(pstarold(1),ilevel)
         endif

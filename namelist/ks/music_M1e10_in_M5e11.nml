@@ -177,6 +177,8 @@ Ncell_SN_max=16.0d0
 SN_dT_max=1d8                   !TO [K] SN の球でいちばん熱くなるセルの温度上昇の上限: 超えるとき Ncell_SN_max の先まで半径を広げる (0: 無効; 2026-12-07)
 Ncell_SN_dT=64d0                !TO その限度: r <= Ncell_SN_dT x ホストの dx (既定 64)
 E_wind_batch=1d48              ! 若い星の星風エネルギーを 1e48 erg ごとにまとめ、半径 Ncell_wind (既定 4) × dx の球へ入れる (docs/wind_batch.md; SN_reservoir が必要)
+SN_ejecta_sphere=.true.        ! Pop III SN の噴出物 (質量・金属・運動量) を星のセルではなく SN 熱と同じ球へ入れる (docs/sn_ejecta_sphere.md; 2026-12-12)
+wind_ejecta_sphere=.true.      ! 星風パケットを出す星の星風の質量と金属をパケットと同じ球へ入れる (同じメモ; E_wind_batch > 0 が必要)
 fcool_stop=8d0                 ! 冷却停止タイマー (NVAR の最後の passive scalar = ivar_coolstop; NPSCAL=3)
 ! sink_mass_min_pop3BH / sink_mass_min_pop2BH / smbh / bhpop3 は takashi では &SINK_PARAMS (下)
 !KS halo_ref_level=13

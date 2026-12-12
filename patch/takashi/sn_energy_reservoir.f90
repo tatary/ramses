@@ -12,7 +12,7 @@ module sn_energy_reservoir
   private
   public :: sn_pending, sn_pending_coolstop, init_sn_reservoir, deposit_sn_reservoir, apply_sn_reservoir
   public :: prepare_sn_reservoir, refine_sn_reservoir, coarsen_sn_reservoir
-  public :: reorder_sn_reservoir, write_sn_reservoir, read_sn_reservoir
+  public :: reorder_sn_reservoir, write_sn_reservoir, read_sn_reservoir, virtual_sn_ejecta
   ! Physical energy [erg] per CODE cell volume. Only owned leaves enter the budget.
   ! Holding erg fixed avoids changing un-injected energy when aexp/units change.
   ! No pressure, cooling or advection until consumed.
@@ -20,11 +20,17 @@ module sn_energy_reservoir
   ! TO ADDED: 0/1 request to set a timer when pending heat is applied; new events mark only their host.
   ! Stored as real for existing AMR/MPI field transfers. It is neither energy nor an advected timer.
   real(dp), allocatable :: sn_pending_coolstop(:)
+  ! SN_ejecta_sphere (2026-12-12): pending ejecta that travel with the heat, in code units per code cell volume:
+  ! column 1 mass density, 2 metal density, 3..ndim+2 momentum density. Allocated only with SN_ejecta_sphere.
+  ! Code mass does not change with aexp; the kinetic energy of the ejecta is part of sn_pending [erg].
+  integer, parameter :: nej=ndim+2
+  real(dp), allocatable :: sn_pending_ej(:,:)
   ! TO ADDED: Globally identical conservative flag; no collective is needed.
   ! A scheduled levelmin subtree flush consumes every owned pending leaf.
   logical :: pending_possible=.false.
   ! merge_ks: diagnostics, released energy [erg] and cells since the last report (rank local)
   real(dp) :: released_erg=0.0_dp
+  real(dp) :: released_ej(2)=0.0_dp ! SN_ejecta_sphere: released ejecta and metal mass [code units]
   integer :: released_cells=0
 contains
   subroutine init_sn_reservoir()
@@ -34,17 +40,25 @@ contains
     allocate(sn_pending_coolstop(size(sn_pending))) !TO ADDED
     sn_pending=0.0_dp
     sn_pending_coolstop=0.0_dp !TO ADDED
+    if(SN_ejecta_sphere.or.wind_ejecta_sphere)then
+      allocate(sn_pending_ej(size(sn_pending),nej))
+      sn_pending_ej=0.0_dp
+    endif
     pending_possible=.true.
   end subroutine init_sn_reservoir
 
   ! TO MODIFIED: All ranks supply the same event list/decisions and energies in ERG.
   ! Volume weighting gives selected cells the same energy-density increment. Only owners
   ! write the reservoir; no reverse ghost accumulation is needed.
-  subroutine deposit_sn_reservoir(positions, energies, choices, coolstop)
+  subroutine deposit_sn_reservoir(positions, energies, choices, coolstop, ejecta)
     real(dp), intent(in) :: positions(:,:), energies(:)
     type(sn_radius_choice), intent(in) :: choices(:)
     logical, intent(in), optional :: coolstop ! .false.: no cooling-stop request on the host (wind packets)
+    ! SN_ejecta_sphere: (6,nevent) mass, metal mass, momentum(3) [code units] and kinetic energy [erg] of the
+    ! ejecta of each event; they go to the cells that receive the energy, with the same volume weights
+    real(dp), intent(in), optional :: ejecta(:,:)
     logical :: set_coolstop
+    real(dp) :: weight
     real(dp) :: origin(ndim), extent(ndim), scale, dx, width, volume
     real(dp) :: offset(ndim), lower(ndim), center(ndim), point(ndim), distance(ndim)
     integer :: lev, ind, idim, ig, cell, event
@@ -56,6 +70,12 @@ contains
     if(size(positions,1)/=ndim.or.size(positions,2)/=size(energies).or.size(choices)/=size(energies)) &
       call fail('event array extent mismatch')
     if(any(energies>0.0_dp))pending_possible=.true. !TO ADDED: Same global events on every rank.
+    if(present(ejecta))then
+      if(.not.allocated(sn_pending_ej))call fail('ejecta given without SN_ejecta_sphere or wind_ejecta_sphere')
+      if(size(ejecta,1)/=nej+1.or.size(ejecta,2)/=size(energies))call fail('ejecta array extent mismatch')
+      if(.not.all(ieee_is_finite(ejecta)).or.any(ejecta(1:2,:)<0.0_dp).or.any(ejecta(nej+1,:)<0.0_dp)) &
+        call fail('invalid SN ejecta')
+    endif
     periodic=sn_radius_periodic_axes()
     origin=real([icoarse_min,jcoarse_min,kcoarse_min],dp)
     extent=real([icoarse_max-icoarse_min+1,jcoarse_max-jcoarse_min+1,kcoarse_max-kcoarse_min+1],dp)
@@ -86,16 +106,23 @@ contains
             if(choices(event)%single_cell)then
               selected=host !TO MODIFIED
               if(selected)sn_pending(cell)=sn_pending(cell)+energies(event)/volume
+              weight=1.0_dp/volume
             else
               distance=center-positions(:,event) !TO MODIFIED: Keep sphere-statistics selection arithmetic.
               do idim=1,ndim
                 if(periodic(idim))distance(idim)=distance(idim)-anint(distance(idim)/extent(idim))*extent(idim)
               enddo
               if(norm2(distance)>choices(event)%radius)cycle
+              selected=.true.
               ! TO MODIFIED: E_cell = E_SN * V_cell / sum(V_cell), using selected leaf volumes.
               if(.not.ieee_is_finite(choices(event)%stats%volume).or.choices(event)%stats%volume<=0.0_dp) &
                 call fail('sphere has invalid injection volume')
               sn_pending(cell)=sn_pending(cell)+energies(event)/choices(event)%stats%volume
+              weight=1.0_dp/choices(event)%stats%volume
+            endif
+            if(present(ejecta).and.selected)then
+              sn_pending(cell)=sn_pending(cell)+ejecta(nej+1,event)*weight
+              sn_pending_ej(cell,:)=sn_pending_ej(cell,:)+ejecta(1:nej,event)*weight
             endif
             ! TO ADDED: Other heated cells retain any old timer but receive no new request.
             if(host.and.fcool_stop>0.0_dp.and.set_coolstop)sn_pending_coolstop(cell)=1.0_dp
@@ -110,6 +137,7 @@ contains
     integer, intent(in) :: ilevel
     integer :: ind, ig, cell
     real(dp) :: rho_cell, eth, cs, dx, sl, st, sd, sv, snh, st2, energy_unit
+    logical :: ej
     if(.not.allocated(sn_pending))return
     dx=0.5_dp**ilevel*boxlen/real(icoarse_max-icoarse_min+1,dp)
     call units(sl,st,sd,sv,snh,st2)
@@ -118,8 +146,19 @@ contains
       do ig=1,active(ilevel)%ngrid
         cell=ncoarse+(ind-1)*ngridmax+active(ilevel)%igrid(ig)
         if(son(cell)/=0)cycle
-        if(sn_pending(cell)==0.0_dp)cycle
+        ej=.false.
+        if(allocated(sn_pending_ej))ej=any(sn_pending_ej(cell,:)/=0.0_dp)
+        if(sn_pending(cell)==0.0_dp.and..not.ej)cycle
         if(.not.ieee_is_finite(sn_pending(cell)).or.sn_pending(cell)<0.0_dp)call fail('invalid pending energy')
+        if(ej)then ! SN_ejecta_sphere: mass, metals and momentum of the ejecta (their kinetic energy is in sn_pending)
+          if(.not.all(ieee_is_finite(sn_pending_ej(cell,:))).or.any(sn_pending_ej(cell,1:2)<0.0_dp)) &
+            call fail('invalid pending ejecta')
+          uold(cell,1)=uold(cell,1)+sn_pending_ej(cell,1)
+          if(metal)uold(cell,imetal)=uold(cell,imetal)+sn_pending_ej(cell,2)
+          uold(cell,2:ndim+1)=uold(cell,2:ndim+1)+sn_pending_ej(cell,3:nej)
+          released_ej=released_ej+sn_pending_ej(cell,1:2)*(dx**ndim)
+          sn_pending_ej(cell,:)=0.0_dp
+        endif
         uold(cell,ndim+2)=uold(cell,ndim+2)+sn_pending(cell)/energy_unit
         released_erg=released_erg+sn_pending(cell)*(dx**ndim) !merge_ks: diagnostics (erg per code volume x cell volume)
         released_cells=released_cells+1
@@ -141,7 +180,7 @@ contains
   ! an already fixed dt are left untouched (including their pending energy).
   subroutine prepare_sn_reservoir(ilevel)
     integer, intent(in) :: ilevel
-    integer :: lev
+    integer :: lev, ivar
     if(.not.SN_reservoir.or..not.hydro)return
     call init_sn_reservoir()
     if(.not.pending_possible)return !TO ADDED: No cell traversal or ghost communication between events.
@@ -149,6 +188,12 @@ contains
       if(lev<nlevelmax)call upload_fine(lev)
       call apply_sn_reservoir(lev)
       call make_virtual_fine_dp(uold(1,ndim+2),lev)
+      if(allocated(sn_pending_ej))then ! SN_ejecta_sphere: density, momentum and metals changed too
+        do ivar=1,ndim+1
+          call make_virtual_fine_dp(uold(1,ivar),lev)
+        enddo
+        if(metal)call make_virtual_fine_dp(uold(1,imetal),lev)
+      endif
       if(fcool_stop>0.0_dp)call make_virtual_fine_dp(uold(1,ivar_coolstop),lev)
       if(simple_boundary)call make_boundary_hydro(lev)
     enddo
@@ -161,13 +206,19 @@ contains
   ! merge_ks: one line per coarse step on rank 1 (energy released into the gas since the last report)
   subroutine report_sn_reservoir
     use mpi_mod
-    real(dp) :: buf(2), tot(2)
+    real(dp) :: buf(4), tot(4)
+    real(dp) :: sl, st, sd, sv, snh, st2
     integer :: info
-    buf(1)=released_erg; buf(2)=real(released_cells,dp)
+    buf(1)=released_erg; buf(2)=real(released_cells,dp); buf(3:4)=released_ej
     tot=buf
 #ifndef WITHOUTMPI
-    call MPI_ALLREDUCE(buf,tot,2,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+    call MPI_ALLREDUCE(buf,tot,4,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
 #endif
+    if(myid==1.and.tot(3)>0.0_dp)then
+      call units(sl,st,sd,sv,snh,st2)
+      write(*,'(A,1P2E16.8,A)')' SN reservoir: released ejecta ',tot(3:4)*sd*sl**3/1.989e33_dp,' Msun (mass, metals) this coarse step'
+    endif
+    released_ej=0.0_dp
     if(myid==1.and.tot(2)>0.0_dp)write(*,'(A,1PE12.4,A,I8,A)')' SN reservoir: released ',tot(1),' erg into ',nint(tot(2)),' cells this coarse step'
     released_erg=0.0_dp; released_cells=0
   end subroutine report_sn_reservoir
@@ -176,7 +227,7 @@ contains
   ! Refined parents are cleared: reservoir is a leaf field, not a second copy.
   subroutine refine_sn_reservoir(parents, grids)
     integer, intent(in) :: parents(:), grids(:)
-    integer :: ind
+    integer :: ind, k
     if(.not.allocated(sn_pending))return
     do ind=1,twotondim
       sn_pending(ncoarse+(ind-1)*ngridmax+grids)=sn_pending(parents)
@@ -185,11 +236,19 @@ contains
     enddo
     sn_pending(parents)=0.0_dp
     sn_pending_coolstop(parents)=0.0_dp !TO ADDED
+    if(allocated(sn_pending_ej))then ! SN_ejecta_sphere: same prolongation as the energy density
+      do k=1,nej
+        do ind=1,twotondim
+          sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)=sn_pending_ej(parents,k)
+        enddo
+        sn_pending_ej(parents,k)=0.0_dp
+      enddo
+    endif
   end subroutine refine_sn_reservoir
 
   subroutine coarsen_sn_reservoir(parents, grids)
     integer, intent(in) :: parents(:), grids(:)
-    integer :: ind
+    integer :: ind, k
     if(.not.allocated(sn_pending))return
     sn_pending(parents)=0.0_dp
     sn_pending_coolstop(parents)=0.0_dp !TO ADDED
@@ -201,13 +260,22 @@ contains
         sn_pending_coolstop(ncoarse+(ind-1)*ngridmax+grids))
       sn_pending_coolstop(ncoarse+(ind-1)*ngridmax+grids)=0.0_dp
     enddo
+    if(allocated(sn_pending_ej))then ! SN_ejecta_sphere
+      do k=1,nej
+        sn_pending_ej(parents,k)=0.0_dp
+        do ind=1,twotondim
+          sn_pending_ej(parents,k)=sn_pending_ej(parents,k)+sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)/real(twotondim,dp)
+          sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)=0.0_dp
+        enddo
+      enddo
+    endif
   end subroutine coarsen_sn_reservoir
 
   ! Same old-grid list/order as defrag; copy before any grid indices are reused.
   subroutine reorder_sn_reservoir(old_grids)
     integer, intent(in) :: old_grids(:)
     real(dp), allocatable :: values(:)
-    integer :: ind, offset
+    integer :: ind, offset, k
     if(.not.allocated(sn_pending))return
     allocate(values(ngridmax))
     do ind=1,twotondim
@@ -218,20 +286,44 @@ contains
       values=0.0_dp !TO ADDED: Reorder the request using the same old indices.
       values(:size(old_grids))=sn_pending_coolstop(offset+old_grids)
       sn_pending_coolstop(offset+1:offset+ngridmax)=values
+      if(allocated(sn_pending_ej))then ! SN_ejecta_sphere
+        do k=1,nej
+          values=0.0_dp
+          values(:size(old_grids))=sn_pending_ej(offset+old_grids,k)
+          sn_pending_ej(offset+1:offset+ngridmax,k)=values
+        enddo
+      endif
     enddo
   end subroutine reorder_sn_reservoir
+
+  ! SN_ejecta_sphere: ghost update of the pending ejecta (called next to the updates of sn_pending)
+  subroutine virtual_sn_ejecta(lev)
+    integer, intent(in) :: lev
+    integer :: k
+    if(.not.allocated(sn_pending_ej))return
+    do k=1,nej
+      call make_virtual_fine_dp(sn_pending_ej(1,k),lev)
+    enddo
+  end subroutine virtual_sn_ejecta
 
   ! Versioned trailer in the hydro checkpoint, after all legacy records.
   ! Grid traversal matches hydro I/O, so restart does not depend on old indices.
   subroutine write_sn_reservoir(unit)
     integer, intent(in) :: unit
-    integer :: lev, ib, count, ind
+    integer :: lev, ib, count, ind, k
     integer, allocatable :: grids(:)
     ! merge_ks: no trailer at all unless the reservoir is in use, so that the hydro files of
     ! runs without SN_reservoir stay identical to before (read_sn_reservoir treats a missing
     ! trailer as an old checkpoint)
     if(.not.allocated(sn_pending))return
-    write(unit)20260907,2,allocated(sn_pending) !TO MODIFIED: v2 adds pending host timer requests.
+    ! SN_ejecta_sphere: v3 = v2 + a record with the number of ejecta columns, and those columns after the timer
+    ! requests. Runs without SN_ejecta_sphere keep writing v2, so their files do not change.
+    if(allocated(sn_pending_ej))then
+      write(unit)20260907,3,allocated(sn_pending)
+      write(unit)nej
+    else
+      write(unit)20260907,2,allocated(sn_pending) !TO MODIFIED: v2 adds pending host timer requests.
+    endif
     do lev=1,nlevelmax
       do ib=1,ncpu+nboundary
         call grid_list(lev,ib,grids)
@@ -240,6 +332,11 @@ contains
         do ind=1,twotondim
           if(count>0)write(unit)sn_pending(ncoarse+(ind-1)*ngridmax+grids)
           if(count>0)write(unit)sn_pending_coolstop(ncoarse+(ind-1)*ngridmax+grids) !TO ADDED
+          if(count>0.and.allocated(sn_pending_ej))then
+            do k=1,nej
+              write(unit)sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)
+            enddo
+          endif
         enddo
       enddo
     enddo
@@ -247,7 +344,7 @@ contains
 
   subroutine read_sn_reservoir(unit, levels)
     integer, intent(in) :: unit, levels
-    integer :: ios, magic, version, lev, ib, lev2, count, ind
+    integer :: ios, magic, version, lev, ib, lev2, count, ind, k, nej_file
     integer, allocatable :: grids(:)
     real(dp), allocatable :: values(:)
     logical :: present_field
@@ -255,10 +352,17 @@ contains
     pending_possible=.true. !TO ADDED: Restart must recheck all levels even when reusing an allocation.
     if(allocated(sn_pending))sn_pending=0.0_dp
     if(allocated(sn_pending_coolstop))sn_pending_coolstop=0.0_dp !TO ADDED
+    if(allocated(sn_pending_ej))sn_pending_ej=0.0_dp
+    nej_file=0
     read(unit,iostat=ios)magic,version,present_field
     if(is_iostat_end(ios))return ! Old checkpoint: no pending energy field.
     if(ios/=0)call fail('cannot read reservoir checkpoint header')
-    if(magic/=20260907.or.(version/=1.and.version/=2))call fail('unknown reservoir checkpoint format') !TO MODIFIED
+    if(magic/=20260907.or.version<1.or.version>3)call fail('unknown reservoir checkpoint format') !TO MODIFIED
+    if(version==3)then ! SN_ejecta_sphere
+      read(unit,iostat=ios)nej_file
+      if(ios/=0)call fail('cannot read the number of ejecta columns')
+      if(nej_file/=nej)call fail('reservoir checkpoint has a different number of ejecta columns')
+    endif
     if(.not.present_field)return
     do lev=1,levels
       do ib=1,ncpu+nboundary
@@ -274,7 +378,7 @@ contains
           if(.not.all(ieee_is_finite(values)).or.any(values<0.0_dp))call fail('invalid saved pending energy')
           if(.not.SN_reservoir.and.any(values/=0.0_dp))call fail('enable SN_reservoir to restore pending energy')
           if(allocated(sn_pending))sn_pending(ncoarse+(ind-1)*ngridmax+grids)=values
-          if(version==2)then !TO ADDED
+          if(version>=2)then !TO ADDED
             read(unit,iostat=ios)values
             if(ios/=0)call fail('truncated reservoir checkpoint timer requests')
             if(any(values/=0.0_dp.and.values/=1.0_dp))call fail('invalid saved timer request')
@@ -285,6 +389,16 @@ contains
             values=merge(1.0_dp,0.0_dp,values>0.0_dp)
           endif
           if(allocated(sn_pending_coolstop))sn_pending_coolstop(ncoarse+(ind-1)*ngridmax+grids)=values
+          do k=1,nej_file ! SN_ejecta_sphere
+            read(unit,iostat=ios)values
+            if(ios/=0)call fail('truncated reservoir checkpoint ejecta')
+            if(.not.all(ieee_is_finite(values)))call fail('invalid saved pending ejecta')
+            if(.not.allocated(sn_pending_ej))then
+              if(any(values/=0.0_dp))call fail('enable SN_ejecta_sphere to restore pending ejecta')
+            else
+              sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)=values
+            endif
+          enddo
         enddo
         deallocate(values)
       enddo

@@ -108,6 +108,7 @@ Ncell_SN_max=8d0                ! radius search cap: r_max = Ncell_SN_max * host
 SN_dT_max=1d8                   ! [K] cap on the heating of the hottest cell of the SN sphere: the radius grows beyond Ncell_SN_max (0: off; 2026-12-07)
 Ncell_SN_dT=64d0                ! limit of that growth: r <= Ncell_SN_dT * host dx (default 64)
 E_wind_batch=1d48               ! young-star wind energy in 1e48 erg packets into a sphere (docs/wind_batch.md)
+wind_ejecta_sphere=.true.       ! wind mass and metals of the packet-emitting stars leave with the packets, into the same sphere (docs/sn_ejecta_sphere.md)
 Ncell_wind=4d0                  ! radius of the wind sphere in host dx (default 4)
 /
 

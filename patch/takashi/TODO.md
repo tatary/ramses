@@ -1336,3 +1336,9 @@ SN の泡の中の粗い level (例: level 14、7e8 K) が律速のとき、`nsu
   `.gitignore` に `*~`, `*.bak`, `patch/takashi/logs/` (本番ログ、未追跡のまま置く), `.claude/settings.local.json` を追加。
 - 2026-10-29: per-level 分割のために patch に置いていた `load_balance.f90, refine_utils.f90,
   sink_particle.f90, flag_formation_sites.f90, init_tracer.f90` は削除した (上流が使われる)。
+- 2026-12-12 `SN_ejecta_sphere` (Pop III 超新星の噴出物を熱と同じ球へ; `docs/sn_ejecta_sphere.md`): 手元の試験のみ。
+  未確認: 保留が残った状態のチェックポイント、本番の条件 (`pop3_model=6`、512 ランク) での動作と刻みへの効果、
+  最高温度が E/M_ej 以下になること。namelist (ks 3 つに両方、dice/hybrid 2 つに `wind_ejecta_sphere`) には入れた。
+  `wind_ejecta_sphere` (星風パケットに質量と金属を乗せる; 同じメモ) も手元の試験のみ。未確認: 毎 step の方式との
+  放出量の直接の比較、DICE の解像度での動作。Pop II の超新星・Ia の質量と金属、`msp0 = 0` の粒子と `agemax` より
+  後の星風は星のセルのまま。
