@@ -436,6 +436,8 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
   real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v, scale_mcgs
   real(dp):: scale_Msol, m_in_sol, scale_B_muG
   real(dp)::Msne, nSNCC, nSNIa, nSN_tot, Mej, Mej_winds, dE_winds, dMz, v_ej
+  real(dp)::Mej_sn, dMz_sn, fac_sn   ! SN_ejecta_sphere: Pop II SN ejecta of the step [Msun] and realized / expected number of SNe
+  logical::sn_sph                    ! SN_ejecta_sphere: the Pop II SN ejecta leave with the SN events
   real(dp)::a0_w, a1_w, e_thr_w, ec0_w, ec1_w, e_w   ! batched winds (E_wind_batch)
   real(dp)::age_lo_w, age_hi_w, zz_w, wfac_w, m_w, mz_w   ! wind_ejecta_sphere
   logical::wb_star
@@ -460,7 +462,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
   ! FG feedback (merge_ks)
   real(dp),dimension(1:nvector),save::pending_heat,e_sn_part   ! SN heat kept for the reservoir; pure SN energy per particle
   logical,dimension(1:nvector),save::pop3_sn,pop3_dc
-  real(dp),dimension(1:nvector),save::ej_mass,ej_metal   ! SN_ejecta_sphere: Pop III SN ejecta kept out of the host cell [code mass]
+  real(dp),dimension(1:nvector),save::ej_mass,ej_metal   ! SN_ejecta_sphere: SN ejecta (Pop III, Pop II) kept out of the host cell [code mass]
   real(dp)::e_sn,e_sn_erg,mprog,mHe,mrem,mmet,t_hne,t0_3,rho_1,ekk_1,eth_1,T2_1,cs_1
   real(dp),external::cal_mrem,cal_mmet,cal_tpop3
 #ifdef SOLVERmhd
@@ -731,16 +733,28 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
 #endif
          call get_CC_yields(t_age_Gyr, yields, Msne)
          Mej = nSNCC * Msne
+         ! SN_ejecta_sphere (Pop II, 2026-12-16): the CC / Ia ejecta do not leave step by step at the expected rate;
+         ! they leave with the SN events (below), into the sphere of the SN heat. Needs SN energy to have events.
+         sn_sph = SN_ejecta_sphere .and. SN_radius_search .and. f_esn > 0d0
+         Mej_sn = Mej
+         dMz_sn = (yields(1) + metallicities(1))*Mej
+         dMz = 0d0
+         if (.not. sn_sph) then
          mejecta = mejecta + Mej
          dMz = (yields(1) + metallicities(1))*Mej
+         endif
 
          call calculate_number_of_Ia(t_age_Gyr, nSNIa)
          nSNIa = nsnIa * dt_Gyr * m_in_sol
          nSN_tot = nSN_tot + nSNIa
          call get_Ia_yields(yields, Msne)
          Mej = nSNIa * Msne
+         Mej_sn = Mej_sn + Mej
+         dMz_sn = dMz_sn + yields(1) * Mej
+         if (.not. sn_sph) then
          mejecta = mejecta + Mej
          dMz = dMz + yields(1) * Mej
+         endif
          v_ej = 0.0d0
          call get_wind_mass_loss_rate(t_age_Gyr, metallicities, Mej, v_ej)
          Mej = Mej * dt_Gyr * m_in_sol
@@ -824,17 +838,28 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
 #endif
 
 
+         fac_sn = 0d0
          if (nSN_tot .ge. 1.0) then
             ethermal(j) = ESN * nSN_tot
             nsn_rank = nsn_rank + nint(nSN_tot)
+            fac_sn = 1d0
          else
             call ranf(localseed, RandNum)
             if (RandNum < nSN_tot) then
                ethermal(j) = ESN
                nsn_rank = nsn_rank + 1
+               fac_sn = 1d0/nSN_tot
             endif
          endif
          e_sn = f_esn * ethermal(j)   ! pure SN energy of this step [code units] (FG feedback: reservoir / timer)
+         ! SN_ejecta_sphere (Pop II): an event carries the SN ejecta of the step times (realized / expected number
+         ! of SNe), so the expectation is the step-by-step release and energy / mass of an event is that of one SN.
+         ! Stateless; the mass stays in the star between events. Never more than half of the particle.
+         if (sn_sph .and. e_sn > 0d0) then
+            ej_mass(j) = min(Mej_sn*fac_sn/scale_Msol, 0.5d0*mp(ind_part(j)))
+            if (metal .and. Mej_sn > 0d0) ej_metal(j) = min(dMz_sn/Mej_sn, 1d0)*ej_mass(j)
+            mp(ind_part(j)) = mp(ind_part(j)) - ej_mass(j)
+         endif
          ethermal(j) = (f_esn * ethermal(j) + dE_winds)/vol_loc(j)
          !ethermal(j)=ethermal(j)+mejecta*ESN/vol_loc(j)
          mp(ind_part(j))=mp(ind_part(j))-mejecta
