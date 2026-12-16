@@ -30,6 +30,8 @@ recursive subroutine amr_step(ilevel,icount)
   !-------------------------------------------------------------------!
   integer::i,idim,ivar,icpu,j,iskip
   real(dp)::dt_req,sub_fac   ! dynamic_subcycle
+  real(kind=8)::tp0            ! timer_sf_wait: 'poisson' split (pois_stat)
+  real(dp)::wall_time
 #ifdef SOLVERmhd
   logical::mhd_feedback_active_tot
 #endif
@@ -264,9 +266,17 @@ recursive subroutine amr_step(ilevel,icount)
   ! Poisson source term
   !--------------------
   if(poisson)then
-    call timer('poisson','start')
+    ! timer_sf_wait (2026-12-17): 'poisson' is split into 'poisson - save phi', '- synchro', '- mg', '- cg'
+    ! (poisson_solve_level), '- force', '- ghost'; per level in pois_stat (poisson_timer_output)
+    if(timer_sf_wait)then
+      call timer('poisson - save phi','start')
+    else
+      call timer('poisson','start')
+    end if
+    tp0=wall_time()
     !save old potential for time-extrapolation at level boundaries
     call save_phi_old(ilevel)
+    pois_stat(7,ilevel)=pois_stat(7,ilevel)+wall_time()-tp0
     call timer('rho','start')
     call rho_fine(ilevel,icount)
   endif
@@ -286,12 +296,18 @@ recursive subroutine amr_step(ilevel,icount)
   ! Gravity update
   !---------------
   if(poisson)then
-    call timer('poisson','start')
+    if(timer_sf_wait)then
+      call timer('poisson - synchro','start')
+    else
+      call timer('poisson','start')
+    end if
+    tp0=wall_time()
 
     ! Remove gravity source term with half time step and old force
     if(hydro)then
       call synchro_hydro_fine(ilevel,-0.5*dtnew(ilevel),1)
     endif
+    pois_stat(7,ilevel)=pois_stat(7,ilevel)+wall_time()-tp0
 
     ! Compute gravitational potential
     ! Multigrid or CG, by cg_levelmin or automatically (cg_auto): poisson_auto.f90
@@ -303,7 +319,10 @@ recursive subroutine amr_step(ilevel,icount)
     if (ugvtk .and. flg_phi_sync_for_output) call save_phi_sync_for_output(ilevel)
 
     ! Compute gravitational acceleration
+    if(timer_sf_wait)call timer('poisson - force','start')
+    tp0=wall_time()
     call force_fine(ilevel,icount)
+    pois_stat(5,ilevel)=pois_stat(5,ilevel)+wall_time()-tp0; pois_stat(6,ilevel)=pois_stat(6,ilevel)+1d0
 
     ! Synchronize remaining particles for gravity
     if(pic)then
@@ -316,18 +335,25 @@ recursive subroutine amr_step(ilevel,icount)
     end if
 
     if(hydro)then
-      call timer('poisson','start')
+      if(timer_sf_wait)then
+        call timer('poisson - synchro','start')
+      else
+        call timer('poisson','start')
+      end if
+      tp0=wall_time()
 
       ! Add gravity source term with half time step and new force
       call synchro_hydro_fine(ilevel,+0.5*dtnew(ilevel),1)
 
       ! Update boundaries
+      if(timer_sf_wait)call timer('poisson - ghost','start')
 #ifdef SOLVERmhd
       call make_virtual_fine_dp_nv(uold,nvar+3,1,nvar+3,ilevel)
 #else
       call make_virtual_fine_dp_nv(uold,nvar,1,nvar,ilevel)
 #endif
       if(simple_boundary)call make_boundary_hydro(ilevel)
+      pois_stat(7,ilevel)=pois_stat(7,ilevel)+wall_time()-tp0
 
       ! Compute Bondi-Hoyle accretion parameters
 #if NDIM==3
@@ -566,8 +592,14 @@ recursive subroutine amr_step(ilevel,icount)
 
     ! Add gravity source term with half time step and old force
     ! in order to complete the time step
-    call timer('poisson','start')
+    if(timer_sf_wait.and.poisson)then
+      call timer('poisson - synchro','start')
+    else
+      call timer('poisson','start')
+    end if
+    tp0=wall_time()
     if(poisson)call synchro_hydro_fine(ilevel,+0.5*dtnew(ilevel),1)
+    if(poisson)pois_stat(7,ilevel)=pois_stat(7,ilevel)+wall_time()-tp0
 
 #if USE_TURB==1
     ! Compute turbulent forcing

@@ -40,10 +40,15 @@ subroutine poisson_solve_level(ilevel,icount)
 
   ! Fixed choice (upstream behaviour)
   if(ilevel==levelmin.or.(.not.cg_auto))then
+     t0=wall_time()
      if(ilevel>levelmin.and.ilevel>=cg_levelmin)then
+        if(timer_sf_wait)call timer('poisson - cg','start')
         call phi_fine_cg(ilevel,icount)
+        pois_stat(3,ilevel)=pois_stat(3,ilevel)+wall_time()-t0; pois_stat(4,ilevel)=pois_stat(4,ilevel)+1d0
      else
+        if(timer_sf_wait)call timer('poisson - mg','start')
         call multigrid_fine(ilevel,icount)
+        pois_stat(1,ilevel)=pois_stat(1,ilevel)+wall_time()-t0; pois_stat(2,ilevel)=pois_stat(2,ilevel)+1d0
      end if
      return
   end if
@@ -62,11 +67,15 @@ subroutine poisson_solve_level(ilevel,icount)
   if(trial)then
      t0=wall_time()
      if(use_cg(ilevel))then
+        if(timer_sf_wait)call timer('poisson - mg','start')
         call multigrid_fine(ilevel,icount)
         t_solve_mg(ilevel)=wall_time()-t0
+        pois_stat(1,ilevel)=pois_stat(1,ilevel)+t_solve_mg(ilevel); pois_stat(2,ilevel)=pois_stat(2,ilevel)+1d0
      else
+        if(timer_sf_wait)call timer('poisson - cg','start')
         call phi_fine_cg(ilevel,icount)
         t_solve_cg(ilevel)=wall_time()-t0
+        pois_stat(3,ilevel)=pois_stat(3,ilevel)+t_solve_cg(ilevel); pois_stat(4,ilevel)=pois_stat(4,ilevel)+1d0
         ! CG did not converge: no comparison, multigrid stays
         if(cg_failed(ilevel))then
            trial=.false.
@@ -79,15 +88,19 @@ subroutine poisson_solve_level(ilevel,icount)
   docg=use_cg(ilevel).and.(.not.cg_failed(ilevel))
   t0=wall_time()
   if(docg)then
+     if(timer_sf_wait)call timer('poisson - cg','start')
      call phi_fine_cg(ilevel,icount)
   else
+     if(timer_sf_wait)call timer('poisson - mg','start')
      call multigrid_fine(ilevel,icount)
   end if
   t1=wall_time()-t0
   if(docg)then
      t_solve_cg(ilevel)=t1
+     pois_stat(3,ilevel)=pois_stat(3,ilevel)+t1; pois_stat(4,ilevel)=pois_stat(4,ilevel)+1d0
   else
      t_solve_mg(ilevel)=t1
+     pois_stat(1,ilevel)=pois_stat(1,ilevel)+t1; pois_stat(2,ilevel)=pois_stat(2,ilevel)+1d0
   end if
 
   ! CG did not converge in this solve: multigrid from now on
@@ -131,6 +144,43 @@ subroutine cg_auto_decide(ilevel)
   if(myid==1)write(*,'(" cg_auto: level",I3,"  MG",F9.4," s  CG",F9.4," s  -> ",A2)')ilevel,tmg,tcg,choice
 
 end subroutine cg_auto_decide
+!################################################################
+subroutine poisson_timer_output
+  use amr_commons
+  use poisson_commons
+  use mpi_mod
+  implicit none
+  !------------------------------------------------------------------
+  ! timer_sf_wait: time of the gravity update per level accumulated over the run (pois_stat), average over the
+  ! ranks: multigrid and CG solves (trial solves of cg_auto included), force_fine, and the rest of 'poisson'
+  ! in amr_step (save_phi_old, synchro_hydro_fine, ghosts of uold).
+  !------------------------------------------------------------------
+  integer::ilevel
+#ifndef WITHOUTMPI
+  integer::info
+#endif
+  real(kind=8),dimension(1:7,1:MAXLEVEL)::sav
+
+  if(.not.(poisson.and.timer_sf_wait))return
+#ifndef WITHOUTMPI
+  call MPI_ALLREDUCE(pois_stat,sav,7*MAXLEVEL,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+  sav=sav/dble(ncpu)
+#else
+  sav=pois_stat
+#endif
+  if(myid/=1)return
+  write(*,'(" Poisson breakdown per level (average over ranks; total [s] and ms per call)")')
+  write(*,'(" level    MG calls   total    /call    CG calls   total    /call    force calls   total    /call    other total")')
+  do ilevel=1,nlevelmax
+     if(sav(2,ilevel)+sav(4,ilevel)+sav(6,ilevel)==0d0)cycle
+     write(*,'(I6,3(I12,F10.2,F9.3),F12.2)')ilevel, &
+          & nint(sav(2,ilevel)),sav(1,ilevel),1d3*sav(1,ilevel)/max(sav(2,ilevel),1d0), &
+          & nint(sav(4,ilevel)),sav(3,ilevel),1d3*sav(3,ilevel)/max(sav(4,ilevel),1d0), &
+          & nint(sav(6,ilevel)),sav(5,ilevel),1d3*sav(5,ilevel)/max(sav(6,ilevel),1d0),sav(7,ilevel)
+  end do
+  write(*,'(" total",3(12X,F10.2,9X),F12.2)')sum(sav(1,:)),sum(sav(3,:)),sum(sav(5,:)),sum(sav(7,:))
+
+end subroutine poisson_timer_output
 !################################################################
 function wall_time()
   use amr_parameters, only: dp

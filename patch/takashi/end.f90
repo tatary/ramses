@@ -11,6 +11,7 @@ subroutine clean_end
   character(LEN=80)::str
 
   call cg_timer_output        ! breakdown of the CG Poisson solver (phi_fine_cg.f90)
+  call poisson_timer_output   ! timer_sf_wait: gravity update per level (poisson_auto.f90)
   call output_timer(.false., str)
 
 #ifndef WITHOUTMPI

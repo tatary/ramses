@@ -48,6 +48,9 @@ module poisson_commons
   ! CG time breakdown per level, local sums over the run (cg_timer_output): 1 ghost exchange,
   ! 2 MPI_ALLREDUCE, 3 whole solve, 4 number of solves, 5 number of iterations, 6 set-up before the iterations
   real(dp),allocatable, dimension(:,:) :: cg_stat
+  ! timer_sf_wait: time and number of calls per level, local sums over the run (poisson_timer_output):
+  ! 1-2 multigrid solves, 3-4 CG solves, 5-6 force_fine, 7 the rest of 'poisson' (save phi, synchro, ghosts of uold)
+  real(kind=8),dimension(1:7,1:MAXLEVEL) :: pois_stat=0d0
   integer :: cg_auto_step=-1                           ! coarse step at which the trial flags were last set
 
   ! Multipole coefficients

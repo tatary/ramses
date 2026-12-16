@@ -254,6 +254,11 @@ subroutine sf_wait_diag(ilevel,twait)
   ! Columns of the file (times in ms): nstep, level, wait avg/max, compute avg/max and rank of the max,
   ! cooling avg/max and rank, largest number of cooling iterations of one vector of cells and its rank,
   ! summed cooling iterations avg/max, index of the timer with the largest excess and its avg/max.
+  ! 2026-12-17: also called by star_formation_fg (sf_fg; once per fine step of nlevelmax, so the level column is
+  ! always nlevelmax there and an interval holds whatever coarser levels did in between). The list holds all the
+  ! timers of a production run, with 'poisson' split as under timer_sf_wait (amr_step). Timers that communicate
+  ! (ghostzones, 'sf - lists', 'poisson - cg', ...) contain their own waiting for the neighbour / slowest rank:
+  ! their excess is small even when they are where an imbalance of the preceding timers is absorbed.
   use amr_parameters, only: nlevelmax
   use amr_commons, only: myid, ncpu, nstep
 #ifdef RT
@@ -265,12 +270,22 @@ subroutine sf_wait_diag(ilevel,twait)
   integer::ilevel
   real(kind=8)::twait
 #ifndef WITHOUTMPI
-  integer,parameter::nl=12
+  integer,parameter::nl=41
   character(len=24),dimension(nl),parameter::dl=(/ &
        'cooling                 ','hydro - godunov         ','rt - godunov            ', &
        'particles               ','star formation          ','poisson                 ', &
        'rho                     ','feedback                ','refine                  ', &
-       'flag                    ','courant                 ','radiative transfer      '/)
+       'flag                    ','courant                 ','radiative transfer      ', &
+       'refine - comm           ','sinks                   ','sinks - create          ', &
+       'load balance            ','output - analysis_data  ','hydro - ghostzones      ', &
+       'hydro - rev ghostzones  ','hydro - set unew        ','hydro - set uold        ', &
+       'hydro upload fine       ','rt - ghostzones         ','rt - rev ghostzones     ', &
+       'rt - star feedback      ','rt - set unew           ','rt - upload fine        ', &
+       'sf - entry              ','sf - log open           ','sf - lists              ', &
+       'sf - cells              ','sf - candidates         ','sf - finish             ', &
+       'sf - log close          ','sf - after              ','poisson - save phi      ', &
+       'poisson - synchro       ','poisson - mg            ','poisson - cg            ', &
+       'poisson - force         ','poisson - ghost         '/)
   integer,parameter::nv=nl+4          ! + compute total, wait, largest and summed cooling iterations
   real(kind=8),dimension(nl),save::tlast=0d0
   real(kind=8),dimension(nl),save::acc_avg=0d0,acc_exc=0d0

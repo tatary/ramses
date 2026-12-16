@@ -641,7 +641,7 @@ subroutine star_formation_fg(ilevel)
   ! 'sf - entry' and 'sf - after', see the top of the routine).
   !output summary if ilevel == levelmin (KS ADDED)
   if (ilevel == levelmin) then
-    call sf_timer_wait
+    call sf_timer_wait(.false.)
     if (timer_sf_wait) call timer('sf - summary','start')
     call star_formation_summary()
     if (timer_sf_wait) call timer('sf - entry','start')
@@ -659,7 +659,7 @@ subroutine star_formation_fg(ilevel)
   if (timer_sf_wait) call timer('sf - log open','start')
   call sf_log_open(ilun_sf)
 
-  call sf_timer_wait
+  call sf_timer_wait(.true.)
   if (timer_sf_wait) call timer('sf - lists','start')
   ! TO ADDED 2026-11-24 (Ramses-FG 14d37df): SFC markers: the list of active FAM_SFC particles is needed in the cell
   ! loop (store_SFC_candidate drops the cells within SFC_dist_min of an active marker); collective call
@@ -1967,11 +1967,26 @@ contains
   !------------------------------------------
   ! TO ADDED 2026-12-09: timer_sf_wait: wait for the slowest rank under its own label (see above)
   !------------------------------------------
-  subroutine sf_timer_wait
+  ! TO ADDED 2026-12-17: diag=.true. (the barrier of every fine step of nlevelmax): record what the ranks were
+  ! waiting for since the previous record (sf_wait_diag, update_time.f90; timer 'sf - diag'). The wait of the
+  ! barrier before the summary (levelmin) is added to that of the next record.
+  subroutine sf_timer_wait(diag)
+    logical, intent(in) :: diag
+#ifndef WITHOUTMPI
+    real(kind=8), save :: twait = 0d0
+    real(kind=8) :: t0
+#endif
     if (.not. timer_sf_wait) return
 #ifndef WITHOUTMPI
     call timer('sf - wait','start')
+    t0 = MPI_WTIME()
     call MPI_BARRIER(MPI_COMM_WORLD,info)
+    twait = twait + MPI_WTIME() - t0
+    if (diag) then
+      call timer('sf - diag','start')
+      call sf_wait_diag(ilevel,twait)
+      twait = 0d0
+    end if
 #endif
   end subroutine sf_timer_wait
 
