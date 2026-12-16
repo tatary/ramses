@@ -411,6 +411,7 @@ CONTAINS
       real(dp),dimension(nDim):: dmom
       real(dp),dimension(nIons):: alpha, beta, nN, nI
       real(dp):: dUU, fracMax, x_tot
+      real(dp):: Np_fl   ! floor of the photon density in the subcycle test (Np_MIN, + rt_Np_floor*nH for EUV)
       real(dp):: mu, TK, nHe, ne, neInit, Hrate
       real(dp):: f_ne_H, f_ne_He   ! |dx| -> |dne|/ne conversion (TO ADDED)
       real(dp):: xHI,dxHI, xH2,dXH2, xHeI,dxHeI
@@ -683,11 +684,14 @@ CONTAINS
               +dNp_save(igroup))                        &
               / (1d0+ddt(icell)*phAbs(igroup)))
 
+            ! TO MODIFIED 2026-12-16: + rt_Np_floor*nH for the EUV groups (0 by default; rt_parameters.f90)
+            Np_fl = Np_MIN
+            if(groupL0(igroup) .ge. 13.6d0) Np_fl = Np_MIN + rt_Np_floor*nH(icell)
             dUU = ABS(dNp_save(igroup)-Np(igroup,icell))                        &
-              /(Np(igroup,icell)+Np_MIN) * one_over_Np_FRAC
+              /(Np(igroup,icell)+Np_fl) * one_over_Np_FRAC
             if(igroup .eq. iIR .and. rt_isIR_alt)                               &
               dUU = ABS(dNp_save(igroup)+dNp_IRadd-Np(igroup,icell))            &
-              /(Np(igroup,icell)+Np_MIN) * one_over_Np_FRAC
+              /(Np(igroup,icell)+Np_fl) * one_over_Np_FRAC
             if(.not.rt_skip_convergence) then
               if(.not. (dUU .le. 1d0)) then
                 code=1 ;   RETURN                        ! ddt(icell) too big
@@ -833,8 +837,11 @@ CONTAINS
               +dNp(igroup))                        &
               / (1d0+ddt(icell)*phAbs(igroup)))
 
+            ! TO MODIFIED 2026-12-16: + rt_Np_floor*nH for the EUV groups (0 by default; rt_parameters.f90)
+            Np_fl = Np_MIN
+            if(groupL0(igroup) .ge. 13.6d0) Np_fl = Np_MIN + rt_Np_floor*nH(icell)
             dUU = ABS(dNp(igroup)-Np(igroup,icell))                        &
-              /(Np(igroup,icell)+Np_MIN) * one_over_Np_FRAC
+              /(Np(igroup,icell)+Np_fl) * one_over_Np_FRAC
             if(.not. (dUU .le. 1d0)) then
               code=1 ;   RETURN                        ! ddt(icell) too big
             endif

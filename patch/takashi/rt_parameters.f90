@@ -89,6 +89,11 @@ module rt_parameters
   ! (default, previous behaviour) a component that is negligible against c_red*Np (near-isotropic radiation) halves
   ! the step whenever it changes by half of itself (docs/rt_fp_floor.md).
   real(dp)::rt_Fp_floor=0d0
+  ! TO ADDED 2026-12-16: floor of the photon density in the subcycle test of the photon density (code=1), in units of
+  ! nH, for the EUV groups only (groupL0 >= 13.6 eV). The test compares the change with Np+Np_MIN+rt_Np_floor*nH; with
+  ! 0 (default, previous behaviour) a cell with next to no ionizing photons halves the step whenever their density
+  ! changes by 20%. Not applied to LW and below: weak LW matters for H2 in primordial gas (docs/rt_np_floor.md).
+  real(dp)::rt_Np_floor=0d0
   ! LW self-shielding of the H2 photodissociation (ported from patch/ks 2026-11-12, docs/merge_ks.md 方針 3).
   ! Default: off (upstream Nickerson+2018 behaviour, bit-identical).
   logical::sec_ion=.false.             ! secondary ionisation and heating by photo-electrons (Ricotti+2002 fits, from patch/ks):
