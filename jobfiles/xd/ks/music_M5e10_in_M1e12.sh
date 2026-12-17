@@ -17,7 +17,7 @@
 # hybrid: 16 ノード (元の 5sigmaM5e10 と同じ) x 16 ランク x 7 スレッド = 256 ランク (14 コアの NUMA ノードに 2 ランク)。
 # 物理は ks の Pop II 比較ラン C_eps1 にそろえてある: namelist/ks/music_M5e10_in_M1e12.nml。
 # ビルド (oneAPI, OpenMP):  mkdir -p bin_ks && cp bin/Makefile.xd_ks_intel bin_ks/Makefile && cd bin_ks && make -j1
-# 実行ディレクトリで sbatch する。何本かまとめて投入してよい (run.lock/ で同時実行を防ぎ、2 本目以降は
+# 実行ディレクトリで sbatch する。何本かまとめて投入してよい (squeue で同時実行を防ぎ、2 本目以降は
 # output_restart/ から再開する)。namelist は毎回リポジトリからコピーし、nrestart だけここで埋める。
 . /work/opt/local/bin/enable-oneapi.sh
 module swap PrgEnv-oneapi/2024.2 PrgEnv-oneapi/2025.3
@@ -52,18 +52,29 @@ CHTAB=$TABLES/cloudy_cooling/cloudy_excess_metal_cooling.bin   # takashi の clo
 
 cd ${SLURM_SUBMIT_DIR}
 
-# 1 つのディレクトリで走る job は 1 本だけ: run.lock/jobid が持ち主。queue に居ない job の lock は引き継ぐ
-if ! mkdir run.lock 2>/dev/null; then
-    owner=$(cat run.lock/jobid 2>/dev/null)
-    # owner = この job 自身: メンテナンス等で requeue されて同じ job id で走り直している → そのまま引き継ぐ
-    if [ -n "$owner" ] && [ "$owner" != "$SLURM_JOB_ID" ] && squeue -h -j "$owner" -t RUNNING 2>/dev/null | grep -q .; then
-        echo "job $owner is still running in this directory: exit"; exit 0
-    fi
-    echo "stale lock of job $owner: taking over"
+# 1 つのディレクトリで走る job は 1 本だけ (2026-12-17、jobfiles/xd/hybrid と同じ方式)。同じ作業ディレクトリで RUNNING の
+# 自分の job を squeue に尋ね (どの script から投げたものでも)、自分より先に始まった job (同じ秒なら job id の小さい方) が
+# 居れば何もせず終わる。squeue が答えなければ走らない。以前の run.lock/ は使わない (残っていても無視する)。
+q=""; mystart=""
+for try in 1 2 3 4 5; do
+    q=$(squeue -h -u "$USER" -t RUNNING -o "%i|%S|%Z" 2>/dev/null)
+    mystart=$(echo "$q" | grep "^${SLURM_JOB_ID}|" | head -1 | cut -d"|" -f2)
+    mywd=$(echo "$q" | grep "^${SLURM_JOB_ID}|" | head -1 | cut -d"|" -f3)
+    if [ -n "$mystart" ] && [ -n "$mywd" ]; then break; fi
+    mystart=""; sleep 20
+done
+mydir=$(readlink -f "$PWD")
+if [ -z "$mystart" ] || [ "$(readlink -f "$mywd")" != "$mydir" ]; then
+    echo "squeue gave no usable answer: cannot tell whether another job runs in this directory: exit"; exit 1
 fi
-echo $SLURM_JOB_ID > run.lock/jobid
-unlock() { if [ "$(cat run.lock/jobid 2>/dev/null)" = "$SLURM_JOB_ID" ]; then rm -rf run.lock; fi; }
-die() { echo "ERROR: $*" >&2; unlock; exit 1; }
+while IFS="|" read -r id st wd; do
+    if [ -z "$id" ] || [ "$id" = "$SLURM_JOB_ID" ]; then continue; fi
+    if [ "$(readlink -f "$wd")" != "$mydir" ]; then continue; fi
+    if [[ "$st" < "$mystart" ]] || { [ "$st" = "$mystart" ] && [[ "$id" < "$SLURM_JOB_ID" ]]; }; then
+        echo "job $id (started $st) is running in this directory: exit"; exit 0
+    fi
+done <<< "$q"
+die() { echo "ERROR: $*" >&2; exit 1; }
 
 [ -d $ICS/ics_ramses/level_008 ] && ICS=$ICS/ics_ramses
 [ -f $ICS/level_008/ic_deltab ] || die "no initial conditions in $ICS (level_008/ic_deltab)"
@@ -116,4 +127,3 @@ date 2>&1 | tee -a $STDOUT
 if [ -f restart_from ] && [ -d output_restart ] && [ output_restart -nt restart_from ]; then
     mv -f restart_from restart_from.done
 fi
-unlock
