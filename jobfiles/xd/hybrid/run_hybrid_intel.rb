@@ -106,6 +106,30 @@ def write_script(str, snapnum, new)
     # --hint is repeated on srun: like --cpus-per-task it is not reliably inherited from the header
     hint = UseNoMultithread ? " --hint=nomultithread" : ""
     srun = StartUp + " --cpus-per-task=" + CpusPerTask.to_s + hint + " --cpu-bind=" + cpubind
+    # one running job per directory (2026-12-17). Ask Slurm which RUNNING jobs of this user have this working directory,
+    # whatever script submitted them; yield to any that started earlier (same second: smaller job id), so of several
+    # jobs starting together exactly one goes on. If squeue cannot answer, do not run.
+    outputfile.print <<~'EOS'
+      q=""; mystart=""
+      for try in 1 2 3 4 5; do
+        q=$(squeue -h -u "$USER" -t RUNNING -o "%i|%S|%Z" 2>/dev/null)
+        mystart=$(echo "$q" | grep "^${SLURM_JOB_ID}|" | head -1 | cut -d"|" -f2)
+        mywd=$(echo "$q" | grep "^${SLURM_JOB_ID}|" | head -1 | cut -d"|" -f3)
+        if [ -n "$mystart" ] && [ -n "$mywd" ]; then break; fi
+        mystart=""; sleep 20
+      done
+      mydir=$(readlink -f "$PWD")
+      if [ -z "$mystart" ] || [ "$(readlink -f "$mywd")" != "$mydir" ]; then
+        echo "squeue gave no usable answer: cannot tell whether another job runs in this directory: exit"; exit 1
+      fi
+      while IFS="|" read -r id st wd; do
+        if [ -z "$id" ] || [ "$id" = "$SLURM_JOB_ID" ]; then continue; fi
+        if [ "$(readlink -f "$wd")" != "$mydir" ]; then continue; fi
+        if [[ "$st" < "$mystart" ]] || { [ "$st" = "$mystart" ] && [[ "$id" < "$SLURM_JOB_ID" ]]; }; then
+          echo "job $id (started $st) is running in this directory: exit"; exit 0
+        fi
+      done <<< "$q"
+    EOS
     if new == 1
         outputfile.print srun, " ", BinaryName1, " xd_rt.nml \n"
     else
