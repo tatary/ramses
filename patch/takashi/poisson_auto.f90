@@ -159,14 +159,15 @@ subroutine poisson_timer_output
 #ifndef WITHOUTMPI
   integer::info
 #endif
-  real(kind=8),dimension(1:7,1:MAXLEVEL)::sav
+  real(kind=8),dimension(1:10,1:MAXLEVEL)::sav,smx
 
   if(.not.(poisson.and.timer_sf_wait))return
 #ifndef WITHOUTMPI
-  call MPI_ALLREDUCE(pois_stat,sav,7*MAXLEVEL,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+  call MPI_ALLREDUCE(pois_stat,sav,10*MAXLEVEL,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+  call MPI_ALLREDUCE(pois_stat,smx,10*MAXLEVEL,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,info)
   sav=sav/dble(ncpu)
 #else
-  sav=pois_stat
+  sav=pois_stat; smx=pois_stat
 #endif
   if(myid/=1)return
   write(*,'(" Poisson breakdown per level (average over ranks; total [s] and ms per call)")')
@@ -179,6 +180,19 @@ subroutine poisson_timer_output
           & nint(sav(6,ilevel)),sav(5,ilevel),1d3*sav(5,ilevel)/max(sav(6,ilevel),1d0),sav(7,ilevel)
   end do
   write(*,'(" total",3(12X,F10.2,9X),F12.2)')sum(sav(1,:)),sum(sav(3,:)),sum(sav(5,:)),sum(sav(7,:))
+  ! 2026-12-19: the direct force of the sinks (f_gas_sink_fg), a part of the force column above. The loop is
+  ! local work (the other ranks wait for the slowest one at the reduction after it, which is in 'comm').
+  if(sum(sav(10,:))>0d0)then
+     write(*,'(" Direct force of the sinks inside force (f_gas_sink_fg; total [s] and ms per call of force)")')
+     write(*,'(" level   sinks/call   loop avg    /call   loop max rank    /call   comm avg    /call")')
+     do ilevel=1,nlevelmax
+        if(sav(6,ilevel)==0d0)cycle
+        write(*,'(I6,F13.1,3(F11.2,F9.3))')ilevel,sav(10,ilevel)/sav(6,ilevel), &
+             & sav(8,ilevel),1d3*sav(8,ilevel)/sav(6,ilevel),smx(8,ilevel),1d3*smx(8,ilevel)/sav(6,ilevel), &
+             & sav(9,ilevel),1d3*sav(9,ilevel)/sav(6,ilevel)
+     end do
+     write(*,'(" total",13X,3(F11.2,9X))')sum(sav(8,:)),sum(smx(8,:)),sum(sav(9,:))
+  end if
 
 end subroutine poisson_timer_output
 !################################################################

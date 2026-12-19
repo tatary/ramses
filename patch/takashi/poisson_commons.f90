@@ -50,7 +50,10 @@ module poisson_commons
   real(dp),allocatable, dimension(:,:) :: cg_stat
   ! timer_sf_wait: time and number of calls per level, local sums over the run (poisson_timer_output):
   ! 1-2 multigrid solves, 3-4 CG solves, 5-6 force_fine, 7 the rest of 'poisson' (save phi, synchro, ghosts of uold)
-  real(kind=8),dimension(1:7,1:MAXLEVEL) :: pois_stat=0d0
+  ! 8-10 (2026-12-19) direct force of the sinks inside force_fine (f_gas_sink_fg): 8 loop over sinks and cells
+  ! (local work), 9 the reductions and ghost exchanges after it, 10 number of sinks with the direct force summed
+  ! over the calls
+  real(kind=8),dimension(1:10,1:MAXLEVEL) :: pois_stat=0d0
   integer :: cg_auto_step=-1                           ! coarse step at which the trial flags were last set
 
   ! Multipole coefficients

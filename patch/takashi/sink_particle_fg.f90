@@ -2374,6 +2374,8 @@ subroutine f_gas_sink_fg(ilevel)
   real(dp),dimension(1:nvector)::d2,mcell,denom
   real(dp)::rho_tff,rho_tff_tot,d_min
   logical,dimension(1:ndim)::period
+  real(kind=8)::tsk0,tsk1   ! timer_sf_wait: time of the loop and of the communication after it (pois_stat 8-10)
+  real(dp)::wall_time
 
   ! Gravitational constant
   factG=1d0
@@ -2415,9 +2417,11 @@ subroutine f_gas_sink_fg(ilevel)
   if(ndim>2)period(3)=(nz==1)
 #endif
 
+  if(timer_sf_wait)tsk0=wall_time()
   ! Loop over sinks
   do isink=1,nsink
     if (direct_force_sink(isink))then
+      if(timer_sf_wait)pois_stat(10,ilevel)=pois_stat(10,ilevel)+1d0
 
       d_min=boxlen
 
@@ -2508,6 +2512,9 @@ subroutine f_gas_sink_fg(ilevel)
     end if !end if direct force
   end do !end loop over sinks
 
+  if(timer_sf_wait)then
+    tsk1=wall_time(); pois_stat(8,ilevel)=pois_stat(8,ilevel)+tsk1-tsk0
+  end if
   !collect sink acceleration from cpus
 #ifndef WITHOUTMPI
   call MPI_ALLREDUCE(fsink_new,fsink_all,nsinkmax*ndim,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
@@ -2547,6 +2554,7 @@ subroutine f_gas_sink_fg(ilevel)
 
 
   if (ilevel==nlevelmax)call make_virtual_fine_dp(phi(1),ilevel)
+  if(timer_sf_wait)pois_stat(9,ilevel)=pois_stat(9,ilevel)+wall_time()-tsk1
 
 end subroutine f_gas_sink_fg
 !################################################################
