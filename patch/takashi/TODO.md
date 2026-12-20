@@ -1342,3 +1342,7 @@ SN の泡の中の粗い level (例: level 14、7e8 K) が律速のとき、`nsu
   `wind_ejecta_sphere` (星風パケットに質量と金属を乗せる; 同じメモ) も手元の試験のみ。未確認: 毎 step の方式との
   放出量の直接の比較、DICE の解像度での動作。Pop II の超新星・Ia の質量と金属、`msp0 = 0` の粒子と `agemax` より
   後の星風は星のセルのまま。
+- 2026-12-20 `pop3_MencMBE_min` (Pop III は雲の Menc/M_BE が下限以上のときだけ)、落とした候補の印
+  (`pop3_wait_ff`, `pop3_wait_dist_pc`; family 10)、`get_shell_quantities` を最外殻の内側だけに
+  (`docs/pop3_menc_mbe.md`): 手元の試験のみ。本番 namelist 2 つに `1d0` / `0.1d0` / `1d0` を入れた (Pop III 形成前の
+  output からやり直す前提)。未確認: 本番での効果と時間、殻の集計の速さ、印を含む output からの再開。

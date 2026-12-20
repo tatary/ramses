@@ -109,7 +109,8 @@ subroutine read_hydro_params(nml_ok)
   & ,sf_log_properties,sf_imf,sf_compressive &
   & ,sf_fg,pop2_model,pop2_njeans,Tpop2,pop2_peak_only,pop2_SFC_marker,pop2_H2depSF &  ! FG (patch/ks) star formation
   & ,nonlocal_depletion,nonlocal_depletion_batch,nH_postSF &
-  & ,pop3_model,Zpop3,dpop3,mpop3max,mpop3_SNprog,pop3_dist_min_pc,pop3_tMyr_suppress_newstar,p3_output_minmass &
+  & ,pop3_model,Zpop3,dpop3,mpop3max,mpop3_SNprog,pop3_dist_min_pc,pop3_tMyr_suppress_newstar,p3_output_minmass,pop3_MencMBE_min &
+  & ,pop3_wait_ff,pop3_wait_dist_pc &
   & ,SFC_dist_min_pc,SFC_nH_min,SFC_f_nH_min,SFC_fate,SFC_f_star,SFC_f_star_Zdep,SFC_f_rhocrop,SFC_f_rhoSF &
   & ,SFC_distribution,SFC_rsize_min_pc,SFC_flg_thin,SFC_t_life,SFC_output_minmass,SFC_age_output_minmass &
   & ,star_by_star,sbs_imf_name,sbs_Mmin

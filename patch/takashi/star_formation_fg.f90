@@ -187,6 +187,12 @@ subroutine star_formation_fg(ilevel)
   integer :: p3_npop3_loc, p3_npop3_tot
   integer,dimension(1:ncpu) :: p3_npop3_list !list for number of pop3 in each cpu
   real(dp),dimension(1:Npop3_max,1:3) :: p3_pos_loc, p3_pos_glob !position of pop3
+  ! TO ADDED 2026-12-20: the list also holds the FAM_P3WAIT markers (candidates dropped by pop3_MencMBE_min, not
+  ! yet due for the next try); each entry has its own exclusion radius (squared, code units)
+  real(dp),dimension(1:Npop3_max) :: p3_r2_loc, p3_r2_glob
+  logical,dimension(1:Npop3_max) :: p3new_rej   ! new candidate dropped by pop3_MencMBE_min
+  real(dp),dimension(1:3,1:Npop3_max) :: p3new_qrej  ! its Menc/M_BE, M_cloud and Pop III mass without the condition
+  real(dp) :: pop3_wait_dist                    ! pop3_wait_dist_pc in code units
   integer :: p3_offset !offset between indices of local and global lists
 
   !for non-local mass distribution
@@ -329,6 +335,7 @@ subroutine star_formation_fg(ilevel)
   ! ------------------------- KS ADDED (begin)------------------------!
   !minimum distance of pop3 stars at formation ()
   pop3_dist_min = pop3_dist_min_pc * 3.08568d18/scale_l !! to code unit
+  pop3_wait_dist = pop3_wait_dist_pc * 3.08568d18/scale_l
 
   !initialize npop3/ncand count
   p3cand_ncand_loc = 0
@@ -606,6 +613,9 @@ subroutine star_formation_fg(ilevel)
         ', pop3_dist_min [pc]', pop3_dist_min_pc
       if (dpop3 < 0d0) then
         write(*,'(A)') 'dpop3 < 0 -> use the same density condition based on the Jeans length as for Pop II'
+      end if
+      if (pop3_MencMBE_min > 0d0) then
+        write(*,'(A,1PE11.3)') 'Pop III formation only in a cloud with Menc/M_BE >= pop3_MencMBE_min = ', pop3_MencMBE_min
       end if
 
       write(*,'(A)') 'Set minimum Pop II particle mass using namelist parameter m_star (KS MODIFIED)'
@@ -930,7 +940,7 @@ subroutine star_formation_fg(ilevel)
             r2 = (xx-p3_pos_glob(iglob,1))**2 + &
               (yy-p3_pos_glob(iglob,2))**2 + &
               (zz-p3_pos_glob(iglob,3))**2
-            if(r2 < pop3_dist_min**2) then
+            if(r2 < p3_r2_glob(iglob)) then   ! TO MODIFIED 2026-12-20: was pop3_dist_min**2 (the same for a Pop III star)
               ! !---------------- KS DEBUG ------------------!
               ! print '(A,2(A,3(1PE12.5)),A,1PE12.5)', &
               !      "KS DEBUG (star_formation.f90) rejected due to pre-existing Pop III ", &
@@ -2049,6 +2059,53 @@ contains
 
 
   !-----------------------------------------------------------------------
+  ! TO ADDED 2026-12-20: a massless FAM_P3WAIT particle at each candidate dropped by pop3_MencMBE_min
+  ! (p3new_rej). Its tp is the time left until the next try, pop3_wait_ff * t_ff at first (t_ff = sqrt(3 pi /
+  ! (32 G rho)) of the candidate cell), counted down by get_pop3_pos_list at every step of nlevelmax. Until it
+  ! reaches zero get_pop3_pos_list puts the marker in the list of the Pop III stars, with the radius pop3_wait_dist_pc:
+  ! no candidate there, hence no set_ufront over all levels and no shell sums at every step of nlevelmax.
+  ! The particle moves with the gas velocity of the cell it was created in (as an SFC marker), is written to the
+  ! outputs (a restart keeps it) and is removed by thermal_feedback once it is due. docs/pop3_menc_mbe.md.
+  !-----------------------------------------------------------------------
+  subroutine add_pop3_wait_markers
+    integer :: ip3, cell_levl1, cell_index1
+    integer, dimension(1:nvector) :: ind_grid1, ind_part1
+    logical, dimension(1:nvector) :: ok_new1
+    real(dp), dimension(1:3) :: pos1
+    real(dp) :: t_wait
+    real(dp),parameter :: pi_w = 3.14159265358979d0
+
+    ok_new1(:) = .true.
+    do ip3 = 1, p3new_nform_tot
+      if (.not. p3new_rej(ip3)) cycle
+      pos1(1:3) = p3new_pos_glob(1:3,ip3)
+      call get_active_cell_index_highest_level(pos1(1:3),cell_levl1,cell_index1)
+      if (cell_index1 < 0) cycle           !only the cpu with the active grid containing the position
+      t_wait = pop3_wait_ff * sqrt(3d0*pi_w/(32d0*factG*max(ufront(cell_index1,1),smallr)))
+      ind_grid1(1)=mod(cell_index1-ncoarse-1,ngridmax)+1
+      call remove_free(ind_part1,1)
+      call add_list(ind_part1,ind_grid1,ok_new1,1)
+      tp(ind_part1(1))=t_wait              ! time left until the next try, in code units (not a birth time)
+      mp(ind_part1(1))=0d0
+      levelp(ind_part1(1))=cell_levl1
+      idp(ind_part1(1))=0
+      typep(ind_part1(1))%family=FAM_P3WAIT
+      typep(ind_part1(1))%tag=0
+      xp(ind_part1(1),1:3)=pos1(1:3)
+      vp(ind_part1(1),1)=ufront(cell_index1,2)/ufront(cell_index1,1)
+      vp(ind_part1(1),2)=ufront(cell_index1,3)/ufront(cell_index1,1)
+      vp(ind_part1(1),3)=ufront(cell_index1,4)/ufront(cell_index1,1)
+      if(metal) zp(ind_part1(1)) = p3new_qrej(1,ip3)     ! Menc/M_BE of the cloud
+#ifdef INIT_STELLAR_MASS
+      mp0(ind_part1(1))=p3new_qrej(2,ip3)      ! M_cloud
+#endif
+#ifdef STELLAR_POPULATION_MASS
+      msp0(ind_part1(1))=p3new_qrej(3,ip3)     ! the Pop III mass without the condition
+#endif
+    end do
+  end subroutine add_pop3_wait_markers
+
+  !-----------------------------------------------------------------------
   !get list for pre-existing pop3 particles in all cpus (KS ADDED)
   !-----------------------------------------------------------------------
   subroutine get_pop3_pos_list
@@ -2082,8 +2139,30 @@ contains
         !store the positions
         iloc = p3_npop3_loc
         p3_pos_loc(iloc,:) = xp(i,:)
+        p3_r2_loc(iloc) = pop3_dist_min**2
       end if
     enddo
+
+    ! TO ADDED 2026-12-20: markers of the candidates dropped by pop3_MencMBE_min that are not yet due
+    if (pop3_MencMBE_min > 0d0 .and. pop3_wait_ff > 0d0) then
+      call collect_parts_by_family(FAM_P3WAIT, FAM_P3WAIT, idx_p3, n_p3)
+      do k_p3=1,n_p3
+        i=idx_p3(k_p3)
+        if (levelp(i) == 0) cycle   ! free slot
+        ! tp = time left until the next try. The code time t advances only once per coarse step, so the marker
+        ! counts down the steps of nlevelmax itself (this routine runs once per step of nlevelmax)
+        if (tp(i) > 0d0) tp(i) = tp(i) - dtnew(nlevelmax)
+        if (tp(i) <= 0d0) cycle     ! due: tried again (thermal_feedback removes the marker)
+        p3_npop3_loc=p3_npop3_loc+1
+        if (p3_npop3_loc > Npop3_max) then
+          write(*,*)'Number of local Pop III partilces + wait markers exceeds the limit ',p3_npop3_loc, Npop3_max
+          write(*,*)'stopping...'
+          stop
+        end if
+        p3_pos_loc(p3_npop3_loc,:) = xp(i,:)
+        p3_r2_loc(p3_npop3_loc) = pop3_wait_dist**2
+      enddo
+    end if
 
     !create p3_npop3_list
     p3_npop3_list(:) = 0
@@ -2115,6 +2194,13 @@ contains
       p3_pos_glob(iglob,2) = rbufr((iglob-1)*3+2)
       p3_pos_glob(iglob,3) = rbufr((iglob-1)*3+3)
     end do
+    ! exclusion radius of each entry (TO ADDED 2026-12-20)
+    sbufr(1:p3_npop3_tot) = 0d0
+    do iloc = 1, p3_npop3_loc
+      sbufr(iloc + p3_offset) = p3_r2_loc(iloc)
+    end do
+    call MPI_ALLREDUCE(sbufr, rbufr, p3_npop3_tot, MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+    p3_r2_glob(1:p3_npop3_tot) = rbufr(1:p3_npop3_tot)
 
   end subroutine get_pop3_pos_list
 
@@ -2282,6 +2368,9 @@ contains
     ! add Pop III particles
     !-------------------------------------------------------------
     call add_pop3_particles
+
+    ! TO ADDED 2026-12-20: markers at the candidates dropped by pop3_MencMBE_min
+    if (pop3_MencMBE_min > 0d0 .and. pop3_wait_ff > 0d0) call add_pop3_wait_markers
     call ugvtk_flush_new_stars(ufront_updated, .false.)  ! ugvtk (merge_ks): the star idp_ugvtk (Pop III already output above)
 
     !--------------------------------------------------------------
@@ -2521,6 +2610,8 @@ contains
 
     real(dp) :: Menc_over_MBE_max, R_cloud, M_cloud, rho_cloud, velR_cloud, Mdot_cloud, Menc_over_MBE_cloud
     integer :: ir_cloud, ip3, ir, ir_max
+    logical :: rej_mbe   ! TO ADDED 2026-12-20: candidate dropped by pop3_MencMBE_min
+    integer(kind=8),save :: n_rej_mbe = 0, n_rej_mbe_next = 1
     real(dp), parameter:: yr = 3.15569d+07
 
     integer,parameter :: LUN = 11
@@ -2585,26 +2676,7 @@ contains
         RHOshell(1:Nrbin,ip3), PRSshell(1:Nrbin,ip3), VelRshell(1:Nrbin,ip3), MBEshell(1:Nrbin,ip3))
     end do
 
-    !KS DEBUG
-    if (myid == 1) then
-      do ip3 = 1, p3new_nform_tot
-        if (ip3 == 1) then
-          print '(A,I5)', '(get_mdot_dependent_pop3_mass) p3new_nform_tot:', p3new_nform_tot
-          print '(A,I5)', 'Nrbin: ', Nrbin
-        end if
-        print '(A,1P3E20.12)', 'p3new_pos(:): ', p3new_pos_glob(1:3,ip3)
-        print '(A,1P100E10.2)', 'rbin(:):     ', rbin(:)*scale_pc
-        print '(A,100I9)',     'Nshell(:):   ', Nshell(1:Nrbin,ip3)
-        print '(A,1P100E10.2)', 'Mshell(:):   ', Mshell(1:Nrbin,ip3)*scale_msun
-        print '(A,1P100E10.2)', 'Vshell(:):   ', Vshell(1:Nrbin,ip3)*scale_pc**3
-        print '(A,1P100E10.2)', 'RHOshell(:): ', RHOshell(1:Nrbin,ip3)*scale_nH
-        print '(A,1P100E10.2)', 'MZshell(:):  ', MZshell(1:Nrbin,ip3)*scale_msun
-        print '(A,1P100E10.2)', 'T2shell(:):  ', PRSshell(1:Nrbin,ip3)/RHOshell(1:Nrbin,ip3)*scale_T2
-        print '(A,1P100E10.2)', 'MomRshell(:):', MomRshell(1:Nrbin,ip3)
-        print '(A,1P100E10.2)', 'VelRshell(:):', VelRshell(1:Nrbin,ip3)*scale_v/1d5
-        print '(A,1P100E10.2)', 'MBEshell(:): ', MBEshell(1:Nrbin,ip3)*scale_msun
-      end do
-    end if
+    !(the KS DEBUG print of the shells is now in the loop below, with the summary: TO MODIFIED 2026-12-20)
 
 
     !----------------------------------------------------------------------------
@@ -2636,6 +2708,28 @@ contains
         p3new_Mpop3(ip3) = 0
       endif
 
+      !TO ADDED 2026-12-20: no star in a cloud that is not gravitationally unstable on the cloud scale
+      !(Menc/M_BE of the cloud below pop3_MencMBE_min; <= 0: no condition). Without it the cell conditions
+      !alone (Jeans density, density peak, div v < 0) let a dense knot of a few cells form a star inside the
+      !expanding HII region of a Pop III star formed just before (docs/pop3_menc_mbe.md). As for a mass below
+      !the floor of pop3_model = 6: no star and no gas depletion at this step, the cell is tried again later.
+      rej_mbe = .false.
+      p3new_rej(ip3) = .false.
+      if (pop3_MencMBE_min > 0d0 .and. ir_cloud > 0 .and. Menc_over_MBE_cloud < pop3_MencMBE_min) then
+        !one line at the 1st, 10th, 100th, ... dropped candidate (not at every step: see the print below)
+        n_rej_mbe = n_rej_mbe + 1
+        if (myid == 1 .and. n_rej_mbe == n_rej_mbe_next) then
+          print '(A,I10,A,1P3E15.7,2(A,1PE11.3))', 'Pop III candidates dropped by pop3_MencMBE_min so far (counted at every step): ', &
+            n_rej_mbe, ', latest: pos = ', p3new_pos_glob(1:3,ip3), ', (Menc/MBE)_cloud = ', Menc_over_MBE_cloud, &
+            ', Mpop3 without the condition [Msun] = ', p3new_Mpop3(ip3)*scale_msun
+          n_rej_mbe_next = n_rej_mbe_next*10
+        end if
+        p3new_qrej(1:3,ip3) = (/ Menc_over_MBE_cloud, M_cloud, p3new_Mpop3(ip3) /)
+        p3new_Mpop3(ip3) = 0
+        rej_mbe = .true.
+        p3new_rej(ip3) = .true.
+      end if
+
       !for pop3_model==6, skip Pop III formation entirely (no star, no gas depletion) if the total
       !mass would be below M_multi_min (the minimum mass of a multiple system in add_pop3_particles),
       !instead of forming a single star lighter than that floor
@@ -2643,8 +2737,30 @@ contains
         p3new_Mpop3(ip3) = 0
       end if
 
+      !KS DEBUG: the shells of this candidate (TO MODIFIED 2026-12-20: moved here from before this loop, so that
+      !a candidate dropped by pop3_MencMBE_min prints nothing. Such a candidate is tried again at every step of
+      !nlevelmax, and the shells + summary are 8 kB each time. The lines are the same, each candidate's shells
+      !now come right before its summary.)
+      if (myid == 1 .and. .not. rej_mbe) then
+        if (ip3 == 1) then
+          print '(A,I5)', '(get_mdot_dependent_pop3_mass) p3new_nform_tot:', p3new_nform_tot
+          print '(A,I5)', 'Nrbin: ', Nrbin
+        end if
+        print '(A,1P3E20.12)', 'p3new_pos(:): ', p3new_pos_glob(1:3,ip3)
+        print '(A,1P100E10.2)', 'rbin(:):     ', rbin(:)*scale_pc
+        print '(A,100I9)',     'Nshell(:):   ', Nshell(1:Nrbin,ip3)
+        print '(A,1P100E10.2)', 'Mshell(:):   ', Mshell(1:Nrbin,ip3)*scale_msun
+        print '(A,1P100E10.2)', 'Vshell(:):   ', Vshell(1:Nrbin,ip3)*scale_pc**3
+        print '(A,1P100E10.2)', 'RHOshell(:): ', RHOshell(1:Nrbin,ip3)*scale_nH
+        print '(A,1P100E10.2)', 'MZshell(:):  ', MZshell(1:Nrbin,ip3)*scale_msun
+        print '(A,1P100E10.2)', 'T2shell(:):  ', PRSshell(1:Nrbin,ip3)/RHOshell(1:Nrbin,ip3)*scale_T2
+        print '(A,1P100E10.2)', 'MomRshell(:):', MomRshell(1:Nrbin,ip3)
+        print '(A,1P100E10.2)', 'VelRshell(:):', VelRshell(1:Nrbin,ip3)*scale_v/1d5
+        print '(A,1P100E10.2)', 'MBEshell(:): ', MBEshell(1:Nrbin,ip3)*scale_msun
+      end if
+
       !print summary
-      if (myid == 1) then
+      if (myid == 1 .and. .not. rej_mbe) then
         print '(2(A,I5),3(A,1PE15.6),/,4(A,1PE15.6),A)', &
           'Pop III mass from cloud-scale Mdot: ip3 = ', ip3, &
           ', ir_cloud = ', ir_cloud, &
@@ -3961,6 +4077,8 @@ contains
     real(dp),dimension(1:Nrbin,1:Npos) :: MomRshell_loc, MomRshell_glob
     real(dp) :: x, y, z, r2, r
     integer :: ipos, ir, ix, iy, iz
+    logical,dimension(1:nvector) :: grid_far   !TO ADDED 2026-12-20
+    real(dp) :: rmax_bin
     real(dp),dimension(1:twotondim,1:3)::xc_level
     real(dp) :: MomR_cell
     real(dp) :: erx,ery,erz !unit radial vector
@@ -3970,6 +4088,10 @@ contains
     !----------------------------------------
     ! sum variables in each cpu
     !----------------------------------------
+    !TO ADDED 2026-12-20: cells beyond the outermost shell are in no shell. They were still tested against all
+    !Nrbin shells (twice, all levels, all ranks: seconds per call in production). Skip them, grid by grid
+    !(1.75 dx > half diagonal of a grid, sqrt(3) dx) and cell by cell. The sums are unchanged (same cells, same order).
+    rmax_bin = maxval(rbin(1:Nrbin))
     Mshell_loc(:,:) = 0d0
     Nshell_loc(:,:) = 0
     Vshell_loc(:,:) = 0d0
@@ -4001,6 +4123,12 @@ contains
         ngrid=MIN(nvector,ncache-igrid+1)
         do i=1,ngrid
           ind_grid(i)=active(sweep_level)%igrid(igrid+i-1)
+          !TO ADDED 2026-12-20: a grid farther than the outermost shell from every centre adds nothing
+          grid_far(i) = .true.
+          do ipos = 1, Npos
+            if ( ((xg(ind_grid(i),1)-skip_loc(1))*scale - pos(1,ipos))**2 + ((xg(ind_grid(i),2)-skip_loc(2))*scale - pos(2,ipos))**2 &
+              + ((xg(ind_grid(i),3)-skip_loc(3))*scale - pos(3,ipos))**2 <= (rmax_bin + 1.75d0*dx_cell*scale)**2 ) grid_far(i) = .false.
+          end do
         end do
         ! Loop over cells
         do ind=1,twotondim
@@ -4013,6 +4141,7 @@ contains
           do i=1,ngrid
 
             !sum over only leaf cells
+            if(grid_far(i)) cycle
             if(son(ind_cell(i))/=0) cycle
 
             x = (xg(ind_grid(i),1)+xc_level(ind,1)-skip_loc(1))*scale          !x
@@ -4022,6 +4151,7 @@ contains
             do ipos = 1, Npos
               r2 = (x - pos(1,ipos))**2 +  (y - pos(2,ipos))**2 +  (z - pos(3,ipos))**2
               r = sqrt(r2)
+              if (r > rmax_bin) cycle   !TO ADDED 2026-12-20: outside the outermost shell
 
 
               do ir = 1, Nrbin
@@ -4157,6 +4287,12 @@ contains
           ngrid=MIN(nvector,ncache-igrid+1)
           do i=1,ngrid
             ind_grid(i)=active(sweep_level)%igrid(igrid+i-1)
+            !TO ADDED 2026-12-20: a grid farther than the outermost shell from every centre adds nothing
+            grid_far(i) = .true.
+            do ipos = 1, Npos
+              if ( ((xg(ind_grid(i),1)-skip_loc(1))*scale - pos(1,ipos))**2 + ((xg(ind_grid(i),2)-skip_loc(2))*scale - pos(2,ipos))**2 &
+                + ((xg(ind_grid(i),3)-skip_loc(3))*scale - pos(3,ipos))**2 <= (rmax_bin + 1.75d0*dx_cell*scale)**2 ) grid_far(i) = .false.
+            end do
           end do
           ! Loop over cells
           do ind=1,twotondim
@@ -4169,6 +4305,7 @@ contains
             do i=1,ngrid
 
               !sum over only leaf cells
+              if(grid_far(i)) cycle
               if(son(ind_cell(i))/=0) cycle
 
               x = (xg(ind_grid(i),1)+xc_level(ind,1)-skip_loc(1))*scale          !x
@@ -4178,6 +4315,7 @@ contains
               do ipos = 1, Npos
                 r2 = (x - pos(1,ipos))**2 +  (y - pos(2,ipos))**2 +  (z - pos(3,ipos))**2
                 r = sqrt(r2)
+                if (r > rmax_bin) cycle   !TO ADDED 2026-12-20: outside the outermost shell
 
 
                 do ir = 1, Nrbin

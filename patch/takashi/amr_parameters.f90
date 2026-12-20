@@ -284,6 +284,14 @@ module amr_parameters
   real(dp) :: mpop3_SNprog = -1d0 !progenitor mass regarding pop3 SN (same as mpop3max if negative, used only for pop3_model = 3)
   real(dp) :: pop3_dist_min_pc = 1d2 !minimum stellar distance for pop3 formation (pc)
   real(dp) :: pop3_tMyr_suppress_newstar = 2d0 !time for suppressing successive pop3 formation (Myr)
+  ! TO ADDED 2026-12-20: no Pop III star unless (Menc/M_BE) of the cloud (the infalling shell with the largest
+  ! Menc/M_BE, pop3_model 4-6) is at least this value (<= 0: no condition). See docs/pop3_menc_mbe.md.
+  real(dp) :: pop3_MencMBE_min = -1d0
+  ! TO ADDED 2026-12-20: a candidate dropped by pop3_MencMBE_min leaves a FAM_P3WAIT marker (pm_commons); no
+  ! candidate within pop3_wait_dist_pc [physical pc] of it for pop3_wait_ff free-fall times of the candidate
+  ! cell (sqrt(3 pi / 32 G rho)). pop3_wait_ff <= 0: no marker, the candidate is tried again at every step.
+  real(dp) :: pop3_wait_ff = 0.1d0
+  real(dp) :: pop3_wait_dist_pc = 1d0
   real(dp) :: p3_output_minmass = -1d0 !ugvtk output around a new Pop III only above this mass [Msun] (<0: all)
   ! ugvtk (nested uniform-grid VTK output, output_analysis.f90; &OUTPUT_PARAMS): TO ADDED master switch, rest as in ks
   logical  :: ugvtk = .false.          !master switch of the ugvtk output (ks has none: there the output is always on)

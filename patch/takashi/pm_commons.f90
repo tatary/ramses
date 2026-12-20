@@ -87,9 +87,14 @@ module pm_commons
   !                             8 PSC (SFC past SFC_t_life), 9 sink cloud (sink_particle_fg)
   ! The numbers 3-5 coincide on purpose (ks outputs can be restarted); is_cloud/is_debris and
   ! is_pop3/is_SN/... must therefore only be used in the matching mode (docs/merge_ks.md).
-  integer, parameter   :: NFAMILIES=9
+  integer, parameter   :: NFAMILIES=10   ! TO MODIFIED 2026-12-20: 9 -> 10 (FAM_P3WAIT)
   integer(1),parameter :: FAM_DM=1, FAM_STAR=2, FAM_CLOUD=3, FAM_DEBRIS=4, FAM_OTHER=5, FAM_UNDEF=127
   integer(1),parameter :: FAM_POP3=3, FAM_SN=4, FAM_DEAD=5, FAM_BH=6, FAM_SFC=7, FAM_PSC=8, FAM_CLOUD_FG=9   ! sf_fg=.true.
+  ! TO ADDED 2026-12-20: massless marker where a Pop III candidate was dropped by pop3_MencMBE_min. No candidate
+  ! within pop3_wait_dist_pc of it while its tp > 0 (tp = time left until the next try in code units, NOT a birth
+  ! time; counted down at every step of nlevelmax); then thermal_feedback removes it. zp = Menc/M_BE of the cloud, mp0 = M_cloud, msp0 = the Pop III mass without
+  ! the condition, idp = 0. See docs/pop3_menc_mbe.md.
+  integer(1),parameter :: FAM_P3WAIT=10
   integer(1),parameter :: FAM_TRACER_GAS=0
   integer(1),parameter :: FAM_TRACER_DM=-1, FAM_TRACER_STAR=-2, FAM_TRACER_CLOUD=-3, FAM_TRACER_DEBRIS=-4, FAM_TRACER_OTHER=-5
 
@@ -123,17 +128,19 @@ module pm_commons
   ! types, except for 'under' family
   ! (-9..-6 and 6..9 are unused in the upstream mode; particle_family_keys_fg is the sf_fg table)
   character(len=13), dimension(-NFAMILIES:NFAMILIES), parameter :: particle_family_keys = (/ &
+    '       unused', &
     '       unused', '       unused', '       unused', '       unused', &
     ' other_tracer', 'debris_tracer', ' cloud_tracer', '  star_tracer', ' other_tracer', &
     '   gas_tracer', &
     '           DM', '         star', '        cloud', '       debris', '        other', &
-    '       unused', '       unused', '       unused', '       unused'/)
+    '       unused', '       unused', '       unused', '       unused', '       unused'/)
   character(len=13), dimension(-NFAMILIES:NFAMILIES), parameter :: particle_family_keys_fg = (/ &
+    '       unused', &
     '       unused', '       unused', '       unused', '       unused', &
     ' other_tracer', 'debris_tracer', ' cloud_tracer', '  star_tracer', ' other_tracer', &
     '   gas_tracer', &
     '           DM', '         star', '         pop3', '    supernova', '    dead_pop2', &
-    '      bh_pop3', '          SFC', '          PSC', '   sink_cloud'/)   ! no blanks in a key (Mera/yt parse the header table)
+    '      bh_pop3', '          SFC', '          PSC', '   sink_cloud', '    pop3_wait'/)   ! no blanks in a key (Mera/yt parse the header table)
 
   type(part_t), allocatable, dimension(:) :: typep  ! Particle type array
 

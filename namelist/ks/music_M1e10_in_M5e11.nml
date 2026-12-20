@@ -136,6 +136,9 @@ dpop3=-1
 mpop3max=100
 mpop3_SNprog=-1d0
 pop3_dist_min_pc=0.1
+pop3_MencMBE_min=1d0           ! 2026-12-20: Pop III は雲の Menc/M_BE >= 1 でだけ作る (docs/pop3_menc_mbe.md)。Pop III 形成前の output からやり直すランで使う
+pop3_wait_ff=0.1d0             ! 落とした候補に印 (family 10) を置き、候補セルの自由落下時間の 0.1 倍のあいだ
+pop3_wait_dist_pc=1d0          ! 印から 1 pc 以内を Pop III の候補にしない (毎 step の判定を避ける)
 !KS pop2_SN_model='fixed'      ! 移植しない: Pop II の SN は takashi の feedbk + FIRE-3 yields (ks でも fire3_yields=.true. では使わない)
 !KS pop2_no_delay_stochastic_SN=.false.
 nonlocal_depletion=.true.

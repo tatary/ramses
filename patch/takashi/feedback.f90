@@ -164,6 +164,9 @@ subroutine thermal_feedback(ilevel)
   ! FG feedback (merge_ks)
   logical,dimension(1:nvector),save::ok3          ! Pop III flag of the gathered particles
   real(dp)::t_sfc,current_time
+  integer::n_rm                                   ! TO ADDED 2026-12-20: FAM_P3WAIT markers to remove
+  integer,dimension(1:nvector)::ind_rm_part,ind_rm_grid
+  logical,dimension(1:nvector)::ok_rm
   real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,sn_scale_ene
   integer::nSN_tot,iSN,ioff,info
   integer,dimension(1:ncpu)::nSN_list
@@ -255,6 +258,7 @@ subroutine thermal_feedback(ilevel)
         t_sfc=SFC_t_life*Myr2sec/scale_t
         current_time=t
      endif
+     n_rm=0
      do icpu=1,ncpu
         igrid=headl(icpu,ilevel)
         do jgrid=1,numbl(icpu,ilevel)
@@ -270,12 +274,33 @@ subroutine thermal_feedback(ilevel)
                             & myid,ilevel,idp(ipart),", R_SFC [kpc]: ",-zp(ipart)*scale_l/3.0857d21,", pos: ",xp(ipart,1:3)
                     endif
                  endif
+                 ! TO ADDED 2026-12-20: a FAM_P3WAIT marker (Pop III candidate dropped by pop3_MencMBE_min) that is
+                 ! due (tp = time left <= 0, counted down by get_pop3_pos_list) is removed; the site is a candidate again at the next star_formation_fg
+                 if(typep(ipart)%family==FAM_P3WAIT)then
+                    if(tp(ipart)<=0d0)then
+                       n_rm=n_rm+1
+                       ind_rm_part(n_rm)=ipart
+                       ind_rm_grid(n_rm)=igrid
+                       if(n_rm==nvector)then
+                          ok_rm(1:n_rm)=.true.
+                          call remove_list(ind_rm_part,ind_rm_grid,ok_rm,n_rm)
+                          call add_free_cond(ind_rm_part,ok_rm,n_rm)
+                          n_rm=0
+                       endif
+                    endif
+                 endif
                  ipart=next_part
               end do
            endif
            igrid=next(igrid)
         end do
      end do
+     if(n_rm>0)then
+        ok_rm(1:n_rm)=.true.
+        call remove_list(ind_rm_part,ind_rm_grid,ok_rm,n_rm)
+        call add_free_cond(ind_rm_part,ok_rm,n_rm)
+        n_rm=0
+     endif
   endif
 
   !---------------------------------------------------------------------------
