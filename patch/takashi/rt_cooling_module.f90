@@ -1796,7 +1796,10 @@ CONTAINS
     if(isHe) xHeII=xion(ixHeII)
     if(isHe) xHeIII=xion(ixHeIII)
     getMu = 1./(X*(0.5+0.5*xHI+1.5*xHII) + 0.25*Y*(1.+xHeII+2.*xHeIII))
-    if(is_kIR_T .or. is_mu_H2) &
+    ! TO MODIFIED 2026-12-21: with isH2 the formula above already contains the H2 fraction, and is_kIR_T
+    ! no longer overrides it with mu = 2.33 below Tmu_dissoc (cold atomic gas was treated as molecular:
+    ! T = 2.33 T2 instead of 1.27 T2; docs/h2_cooling_derivative.md). is_mu_H2 still forces the override.
+    if((is_kIR_T .and. .not. isH2) .or. is_mu_H2) &
       getMu = getMu + exp(-1d0*(Tmu/Tmu_dissoc)**2) * (2.33-getMu)
   end function getMu
 
