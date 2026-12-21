@@ -64,8 +64,8 @@ contains
     ! SN_ejecta_sphere: (6,nevent) mass, metal mass, momentum(3) [code units] and kinetic energy [erg] of the
     ! ejecta of each event; they go to the cells that receive the energy, with the same volume weights
     real(dp), intent(in), optional :: ejecta(:,:)
-    ! wind_momentum: radial momentum of each event [code units]; every cell of the sphere gets the same momentum
-    ! density kick/V_sphere, pointing from the event to the cell centre (volume weighted). Nothing in a single cell.
+    ! wind_momentum: radial momentum of each event [code units]; a cell of the sphere at distance r gets the momentum
+    ! density kick/V_sphere * r/(0.75 R), pointing from the event to the cell centre. Nothing in a single cell.
     real(dp), intent(in), optional :: kick(:)
     logical :: set_coolstop
     real(dp) :: weight, rnorm
@@ -140,10 +140,17 @@ contains
               sn_pending(cell)=sn_pending(cell)+energies(event)/choices(event)%stats%volume
               weight=1.0_dp/choices(event)%stats%volume
               if(present(kick))then
+                ! 2026-12-21: momentum density proportional to the distance (zero at the event, largest at the edge),
+                ! i.e. a uniform expansion. The same density in every cell (direction only) has div v ~ 2 sqrt(3) v/dx
+                ! at the event: in cold gas the -P div v dt update of the dual energy changes sign within one Courant
+                ! step ('invalid dual energy for pressure rescue', ks M5e10 job 365705). 0.75 R is the volume mean
+                ! of the distance in a sphere, so the summed |dp| is the packet momentum up to the discreteness of
+                ! the cells (see deposited_kick in the log).
                 rnorm=norm2(distance)
-                if(rnorm>0.0_dp)then
-                  sn_pending_ej(cell,nej+1:nej+ndim)=sn_pending_ej(cell,nej+1:nej+ndim)+kick(event)*weight*distance/rnorm
-                  deposited_kick=deposited_kick+kick(event)*weight*volume   ! diagnostics: sum of |dp| over the cells
+                if(rnorm>0.0_dp.and.choices(event)%radius>0.0_dp)then
+                  sn_pending_ej(cell,nej+1:nej+ndim)=sn_pending_ej(cell,nej+1:nej+ndim) &
+                    +kick(event)*weight*distance/(0.75_dp*choices(event)%radius)
+                  deposited_kick=deposited_kick+kick(event)*weight*volume*rnorm/(0.75_dp*choices(event)%radius) ! diagnostics: sum of |dp| over the cells
                 endif
               endif
             endif
