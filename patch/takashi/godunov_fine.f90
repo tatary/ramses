@@ -144,6 +144,7 @@ subroutine set_uold(ilevel)
   use amr_commons
   use hydro_commons
   use poisson_commons
+  use mpi_mod
   implicit none
   integer::ilevel
   !---------------------------------------------------------
@@ -153,12 +154,20 @@ subroutine set_uold(ilevel)
   integer::i,ivar,ind,iskip,nx_loc,ind_cell
   real(dp)::scale,d,u,v,w
   real(dp)::e_kin,e_cons,e_prim,e_trunc,div,dx
+  ! pressure_fix_cond=3 safety net (2026-12-21): cells whose conservative and dual thermal energies are both
+  ! non-positive get the thermal energy of T/mu = T2_rescue_floor instead of stopping the run; counted and
+  ! reported once per coarse step
+  real(dp),parameter::T2_rescue_floor=10d0   ! [K]
+  integer,save::nrescue_floor=0
+  integer::nrescue_tot,info
+  real(dp)::scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2,e_floor
 #if NENER>0
   integer::irad
 #endif
 
   if(numbtot(1,ilevel)==0)return
   if(verbose)write(*,111)ilevel
+  call units(scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
 
   nx_loc=icoarse_max-icoarse_min+1
   scale=boxlen/dble(nx_loc)
@@ -257,16 +266,28 @@ subroutine set_uold(ilevel)
             call clean_stop
           end if
           if (e_cons <= 0d0) then
-            if (.not. (e_prim > 0d0 .and. e_prim <= huge(1d0))) then
+            if (e_prim > 0d0 .and. e_prim <= huge(1d0)) then
+              uold(ind_cell,ndim+2) = e_prim + e_kin
+            else if (abs(e_prim) <= huge(1d0)) then
+              ! both thermal energies are non-positive (finite): temperature floor instead of stopping
+              e_floor = d*T2_rescue_floor/scale_T2/(gamma-1d0)
+              uold(ind_cell,ndim+2) = e_floor + e_kin
+              nrescue_floor = nrescue_floor+1
+            else
               write(*,*) 'Error: invalid dual energy for pressure rescue', myid, ilevel, ind_cell
               call clean_stop
             end if
-            uold(ind_cell,ndim+2) = e_prim + e_kin
           else if (abs(e_prim) <= huge(1d0)) then
             if (e_cons < e_trunc .and. e_cons < e_prim .and. &
               e_cons < pressure_fix_eta * uold(ind_cell,ndim+2)) then
               uold(ind_cell,ndim+2) = e_prim + e_kin
             end if
+          end if
+          if (abs(uold(ind_cell,ndim+2)) <= huge(1d0) .and. uold(ind_cell,ndim+2) - e_kin <= 0d0) then
+            ! a positive dual energy too small to survive the sum with the kinetic energy: same temperature floor
+            e_floor = d*T2_rescue_floor/scale_T2/(gamma-1d0)
+            uold(ind_cell,ndim+2) = e_floor + e_kin
+            nrescue_floor = nrescue_floor+1
           end if
           if (.not. (abs(uold(ind_cell,ndim+2)) <= huge(1d0)) .or. uold(ind_cell,ndim+2) - e_kin <= 0d0) then
             write(*,*) 'Error: pressure rescue cannot represent positive thermal energy', myid, ilevel, ind_cell
@@ -276,6 +297,16 @@ subroutine set_uold(ilevel)
       end do
     end if
   end do
+
+  if(pressure_fix.and.pressure_fix_cond==3.and.ilevel==levelmin)then
+    nrescue_tot=nrescue_floor
+#ifndef WITHOUTMPI
+    call MPI_ALLREDUCE(nrescue_floor,nrescue_tot,1,MPI_INTEGER,MPI_SUM,MPI_COMM_WORLD,info)
+#endif
+    if(myid==1.and.nrescue_tot>0)write(*,'(a,i0,a,f6.1,a)')' pressure rescue: ',nrescue_tot, &
+      & ' cell updates with non-positive thermal energy set to T/mu = ',T2_rescue_floor,' K since the last report'
+    nrescue_floor=0
+  endif
 
 111 format('   Entering set_uold for level ',i2)
 

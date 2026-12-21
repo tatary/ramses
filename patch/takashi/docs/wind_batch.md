@@ -131,3 +131,13 @@ ks M5e10 を `wind_momentum` 入りのバイナリで再開すると 8 分で止
 
 細工なしの同じ run: 6243 パケット、入れた運動量 / パケットの合計 = 0.988。
 未確認: ks の解像度 (level 24) での実行、restart をまたぐ場合。
+
+### pressure_fix_cond=3 の safety net (2026-12-21、`godunov_fine.f90` の `set_uold`)
+
+保存形の熱エネルギーが 0 以下で、dual energy も正でない (有限) セル、および dual energy が正でも運動エネルギーに
+足すと消えるセルは、run を止めずに T/mu = 10 K の内部エネルギーに置き換える。置き換えた回数は coarse step ごとに
+`pressure rescue: N cell updates ...` と 1 行出る (0 のときは出ない)。NaN / 無限大は今までどおり止める。
+
+テスト: 上の表の「r に比例、T_wind_ejecta=0」(2 step 目に停止していた) が最後まで走り、coarse step あたり
+20–94 回の置き換え。「r に比例、1e4 K」と細工なしの run は置き換え 0 回で、細工なしの run の出力は変更前と
+bit 一致 (92 ファイル)。
