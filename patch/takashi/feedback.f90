@@ -407,6 +407,9 @@ subroutine thermal_feedback(ilevel)
            ! wind_ejecta_sphere the wind mass and metals go to the same cells as before
            allocate(E0_glob(nSN_tot)); E0_glob=0d0
            if(wind_ejecta_sphere)then
+              ! T_wind_ejecta: the wind mass carries the thermal energy of ionized gas (mu = 0.6) at that temperature
+              ! (P/rho = T/mu/scale_T2 in code units), so that it does not arrive cold in an evacuated sphere
+              ej_glob(6,:)=ej_glob(6,:)+ej_glob(1,:)*T_wind_ejecta/0.6d0/scale_T2/(gamma-1d0)
               ej_glob(6,:)=ej_glob(6,:)*sn_scale_ene
               call deposit_sn_reservoir(pos_glob,E0_glob,choices,coolstop=.false.,ejecta=ej_glob,kick=p_glob)
               deallocate(ej_glob)

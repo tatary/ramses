@@ -348,6 +348,11 @@ module amr_parameters
   ! the wind energy; it goes into the same sphere as a radial kick (same momentum density in every cell, pointing away
   ! from the particle). No thermal energy from the packets. Needs E_wind_batch > 0 (it still sets when a packet leaves).
   logical  :: wind_momentum = .false.
+  ! T_wind_ejecta (2026-12-21): with wind_momentum and wind_ejecta_sphere the wind mass of a packet enters the sphere
+  ! with the thermal energy of ionized gas (mu = 0.6) at this temperature. Without it the wind mass arrives cold:
+  ! in an evacuated sphere (wind mass >> gas mass) the temperature collapses and the thermal energy is lost in the
+  ! kinetic energy (ks M5e10 job 365705: 'invalid dual energy for pressure rescue' at level 24).
+  real(dp) :: T_wind_ejecta = 1d4  ! [K]; 0: wind mass without thermal energy
   real(dp) :: fcool_stop = -1d0    ! >0: cooling is disabled for fcool_stop x sound-crossing time after a SN (needs a free passive scalar: ivar_coolstop=nvar)
   integer  :: ivar_coolstop = -1   ! index of the cooling-stop timer scalar (set in read_hydro_params when fcool_stop>0)
   ! FG sink / BH (sink_particle_fg.f90, &SINK_PARAMS, only with sf_fg; merge_ks 2026-11-13)
