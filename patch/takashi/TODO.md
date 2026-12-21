@@ -1346,3 +1346,7 @@ SN の泡の中の粗い level (例: level 14、7e8 K) が律速のとき、`nsu
   (`pop3_wait_ff`, `pop3_wait_dist_pc`; family 10)、`get_shell_quantities` を最外殻の内側だけに
   (`docs/pop3_menc_mbe.md`): 手元の試験のみ。本番 namelist 2 つに `1d0` / `0.1d0` / `1d0` を入れた (Pop III 形成前の
   output からやり直す前提)。未確認: 本番での効果と時間、殻の集計の速さ、印を含む output からの再開。
+- 2026-12-21 sink の直接重力 `f_gas_sink_fg` (`docs/sink_direct_force.md`): ループの順序の入れ替え、
+  `MPI_ALLREDUCE` を直接重力を持つ sink の分だけに、かたまりのループの OpenMP 化 (`omp_poisson`)。手元の試験
+  (1 level、4 ランク、1 / 4 スレッド) では変更前と出力が一致。未確認: 本番での時間 (job 363724 は force 15732 秒の
+  98% がここ)、Intel MPI での一致、細分化のある level。

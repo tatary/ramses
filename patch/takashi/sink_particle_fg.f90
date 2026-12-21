@@ -2356,6 +2356,7 @@ subroutine f_gas_sink_fg(ilevel)
   use hydro_commons
   use poisson_commons
   use mpi_mod
+!$ use omp_lib
   implicit none
   integer::ilevel
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -2376,6 +2377,13 @@ subroutine f_gas_sink_fg(ilevel)
   logical,dimension(1:ndim)::period
   real(kind=8)::tsk0,tsk1   ! timer_sf_wait: time of the loop and of the communication after it (pois_stat 8-10)
   real(dp)::wall_time
+  integer::is,nds                                 ! TO 2026-12-21: sinks with a direct force
+  integer,dimension(1:nsinkmax)::ids
+  real(dp),dimension(1:ndim,1:nsinkmax)::fs_loc,fs_all
+  integer::tid,nthr                               ! TO 2026-12-21: OpenMP (omp_poisson), partial sums per thread
+  logical::thr
+  real(dp),allocatable,dimension(:,:,:)::fs_thr   ! (1:ndim, sink with a direct force, thread)
+  real(dp),allocatable,dimension(:,:)::dmin_thr   ! (sink with a direct force, thread)
 
   ! Gravitational constant
   factG=1d0
@@ -2418,124 +2426,153 @@ subroutine f_gas_sink_fg(ilevel)
 #endif
 
   if(timer_sf_wait)tsk0=wall_time()
-  ! Loop over sinks
+  ! TO MODIFIED 2026-12-21: the sinks are the inner loop (docs/sink_direct_force.md). It was "for each sink, sweep
+  ! all the grids of the level"; now each block of nvector grids is visited once and the sinks with a direct force
+  ! are looped over inside it, so the block stays in the cache. The order of the additions is unchanged, both for
+  ! a cell (sinks in ascending order) and for a sink (blocks, cells of a grid, grids of a block).
+  ! The loop over the blocks is threaded (omp_poisson; levels with fewer than omp_mg_mingrid grids on this rank
+  ! stay serial). A block writes f of its own cells only. The force on a sink is summed per thread (fs_thr) and
+  ! the threads are added in the order of their number, not with a reduction clause, so a run is reproducible
+  ! for a given number of threads; with one thread it is the serial sum, bit for bit.
+  nds=0
   do isink=1,nsink
     if (direct_force_sink(isink))then
-      if(timer_sf_wait)pois_stat(10,ilevel)=pois_stat(10,ilevel)+1d0
+      nds=nds+1
+      ids(nds)=isink
+    end if
+  end do
+  if(timer_sf_wait)pois_stat(10,ilevel)=pois_stat(10,ilevel)+dble(nds)
 
-      d_min=boxlen
+  ncache=active(ilevel)%ngrid
+  thr=.false.
+  nthr=1
+!$ thr=omp_poisson .and. ncache>=omp_mg_mingrid .and. nds>0
+!$ if(thr)nthr=omp_get_max_threads()
+  allocate(fs_thr(1:ndim,1:max(nds,1),0:nthr-1),dmin_thr(1:max(nds,1),0:nthr-1))
+  fs_thr=0d0
+  dmin_thr=boxlen
 
-      ! Loop over myid grids by vector sweeps
-      ncache=active(ilevel)%ngrid
-      do igrid=1,ncache,nvector
-        ngrid=MIN(nvector,ncache-igrid+1)
+  if(nds>0)then
+!$omp parallel if(thr) &
+!$omp & private(tid,igrid,ngrid,i,ind,iskip,idim,is,isink,ind_grid,ind_cell,ok,mcell,xx,ff,d2,denom)
+  tid=0
+!$ tid=omp_get_thread_num()
+  ! Loop over myid grids by vector sweeps
+!$omp do schedule(static)
+  do igrid=1,ncache,nvector
+    ngrid=MIN(nvector,ncache-igrid+1)
+    do i=1,ngrid
+      ind_grid(i)=active(ilevel)%igrid(igrid+i-1)
+    end do
+
+    ! Loop over cells
+    do ind=1,twotondim
+      iskip=ncoarse+(ind-1)*ngridmax
+      do i=1,ngrid
+        ind_cell(i)=iskip+ind_grid(i)
+      end do
+
+      ! Check if cell is refined
+      do i=1,ngrid
+        ok(i)=son(ind_cell(i))==0
+      end do
+
+      ! Gas and dark matter mass in cell
+      do i=1,ngrid
+        mcell(i)=rho(ind_cell(i))*vol_loc
+      end do
+
+      ! Cell center
+      do idim=1,ndim
         do i=1,ngrid
-          ind_grid(i)=active(ilevel)%igrid(igrid+i-1)
+          xx(i,idim)=(xg(ind_grid(i),idim)+xc(ind,idim)-skip_loc(idim))*scale
+        end do
+      end do
+
+      ! Loop over sinks with a direct force
+      do is=1,nds
+        isink=ids(is)
+
+        ! Relative position and distance
+        d2=0.d0
+        do idim=1,ndim
+          if (period(idim))then
+            do i=1,ngrid
+              ! zero order Ewald sum
+              ff(i,idim)=xsink(isink,idim)-xx(i,idim)
+              if(ff(i,idim)>0.5*boxlen)ff(i,idim)=ff(i,idim)-boxlen
+              if(ff(i,idim)<-0.5*boxlen)ff(i,idim)=ff(i,idim)+boxlen
+              d2(i)=d2(i)+ff(i,idim)**2
+            end do
+          else
+            do i=1,ngrid
+              ff(i,idim)=xsink(isink,idim)-xx(i,idim)
+              d2(i)=d2(i)+ff(i,idim)**2
+            end do
+          end if
         end do
 
-        ! Loop over cells
-        do ind=1,twotondim
-          iskip=ncoarse+(ind-1)*ngridmax
-          do i=1,ngrid
-            ind_cell(i)=iskip+ind_grid(i)
-          end do
+        ! Store minimum distance of cell in current level to isink
+        do i=1,ngrid
+          dmin_thr(is,tid)=min(dmin_thr(is,tid),d2(i))
+        end do
 
-          ! Check if cell is refined
-          do i=1,ngrid
-            ok(i)=son(ind_cell(i))==0
-          end do
+        ! Compute sqrt(1/(ssoft**2+d2(i))) to save time
+        do i=1,ngrid
+          denom(i)=(ssoft**2+d2(i))**(-1.5)
+        end do
 
-          ! Gas and dark matter mass in cell
-          do i=1,ngrid
-            mcell(i)=rho(ind_cell(i))*vol_loc
-          end do
+        ! Compute gas acceleration due to sink
+        do i=1,ngrid
+          ff(i,1:ndim)=denom(i)*ff(i,1:ndim)
+        end do
 
-          ! Cell center
-          do idim=1,ndim
-            do i=1,ngrid
-              xx(i,idim)=(xg(ind_grid(i),idim)+xc(ind,idim)-skip_loc(idim))*scale
-            end do
-          end do
+        ! Add gas acceleration due to sink
+        do i=1,ngrid
+          f(ind_cell(i),1:ndim)=f(ind_cell(i),1:ndim)+factG*msink(isink)*ff(i,1:ndim)
+        end do
 
-          ! Relative position and distance
-          d2=0.d0
-          do idim=1,ndim
-            if (period(idim))then
-              do i=1,ngrid
-                ! zero order Ewald sum
-                ff(i,idim)=xsink(isink,idim)-xx(i,idim)
-                if(ff(i,idim)>0.5*boxlen)ff(i,idim)=ff(i,idim)-boxlen
-                if(ff(i,idim)<-0.5*boxlen)ff(i,idim)=ff(i,idim)+boxlen
-                d2(i)=d2(i)+ff(i,idim)**2
-              end do
-            else
-              do i=1,ngrid
-                ff(i,idim)=xsink(isink,idim)-xx(i,idim)
-                d2(i)=d2(i)+ff(i,idim)**2
-              end do
-            end if
-          end do
+        ! Add sink acceleration due to gas
+        do i=1,ngrid
+          if(ok(i))then
+            fs_thr(1:ndim,is,tid)=fs_thr(1:ndim,is,tid)-factG*mcell(i)*ff(i,1:ndim)
+          end if
+        end do
+      end do !end loop over sinks
+    end do !end loop over cells
+  end do !end loop over grids
+!$omp end do
+!$omp end parallel
+  end if
 
-          ! Store minimum distance of cell in current level to isink
-          do i=1,ngrid
-            d_min=min(d_min,d2(i))
-          end do
-
-          ! Compute sqrt(1/(ssoft**2+d2(i))) to save time
-          do i=1,ngrid
-            denom(i)=(ssoft**2+d2(i))**(-1.5)
-          end do
-
-          ! Compute gas acceleration due to sink
-          do i=1,ngrid
-            ff(i,1:ndim)=denom(i)*ff(i,1:ndim)
-          end do
-
-          ! Add gas acceleration due to sink
-          do i=1,ngrid
-            f(ind_cell(i),1:ndim)=f(ind_cell(i),1:ndim)+factG*msink(isink)*ff(i,1:ndim)
-          end do
-
-          ! Add sink acceleration due to gas
-          do i=1,ngrid
-            if(ok(i))then
-              fsink_new(isink,1:ndim)=fsink_new(isink,1:ndim)-factG*mcell(i)*ff(i,1:ndim)
-            end if
-          end do
-        end do !end loop over cells
-      end do !end loop over grids
-
-      d_min=d_min**0.5
-      d_min=max(ssoft,d_min)
-      rho_tff=max(rho_tff,msink(isink)/(4./3.*4.13145*d_min**3)) !(KS NOTE) 4.13145 is probably a bug of pi (fixed in the newer public version and not affecting result mmuch)
-
-    end if !end if direct force
-  end do !end loop over sinks
+  do is=1,nds
+    isink=ids(is)
+    do tid=0,nthr-1
+      fsink_new(isink,1:ndim)=fsink_new(isink,1:ndim)+fs_thr(1:ndim,is,tid)
+    end do
+    d_min=minval(dmin_thr(is,0:nthr-1))**0.5
+    d_min=max(ssoft,d_min)
+    rho_tff=max(rho_tff,msink(isink)/(4./3.*4.13145*d_min**3)) !(KS NOTE) 4.13145 is probably a bug of pi (fixed in the newer public version and not affecting result much)
+  end do
 
   if(timer_sf_wait)then
     tsk1=wall_time(); pois_stat(8,ilevel)=pois_stat(8,ilevel)+tsk1-tsk0
   end if
   !collect sink acceleration from cpus
-#ifndef WITHOUTMPI
-  call MPI_ALLREDUCE(fsink_new,fsink_all,nsinkmax*ndim,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
-#else
-  fsink_all=fsink_new
-#endif
-  do isink=1,nsink
-
-
-    if (direct_force_sink(isink))then
-      fsink_partial(isink,1:ndim,ilevel)=fsink_all(isink,1:ndim)
-
-      ! !------------------ KS DEBUG ----------------!
-      !       if (myid == 1) then
-      !          print '(A, 3I4, 1P9E13.6)', "KS DEBUG (f_gas_sink_fg)  isink, myid, ilevel, fsink_partial, fsink_all, fsink_new: ", &
-      !               isink, myid, ilevel, fsink_partial(isink,1:ndim,ilevel), fsink_all(isink,1:ndim), fsink_new(isink,1:ndim)
-      !       end if
-      ! !------------------ KS DEBUG ----------------!
-
-    end if
+  ! TO MODIFIED 2026-12-21: only the sinks with a direct force are sent (nds*ndim numbers instead of nsinkmax*ndim)
+  do is=1,nds
+    fs_loc(1:ndim,is)=fsink_new(ids(is),1:ndim)
   end do
+#ifndef WITHOUTMPI
+  if(nds>0)call MPI_ALLREDUCE(fs_loc,fs_all,nds*ndim,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+#else
+  fs_all(1:ndim,1:nds)=fs_loc(1:ndim,1:nds)
+#endif
+  do is=1,nds
+    fsink_all(ids(is),1:ndim)=fs_all(1:ndim,is)
+    fsink_partial(ids(is),1:ndim,ilevel)=fs_all(1:ndim,is)
+  end do
+  deallocate(fs_thr,dmin_thr)
 
 
   do idim=1,ndim
