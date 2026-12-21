@@ -1,0 +1,125 @@
+! H2 の多い高密度ガスの冷却の 1 ゾーンテスト (2026-12-21、docs/h2_cooling_derivative.md)。
+! 一様・静止・周期境界の 8^3 (dx = 3.05 pc = DICE 本番の level 15)、nH = 100 cm^-3、T/mu = 400 K、
+! xHI = 0.2 (H2 比 0.4)、Z = 0.074 Zsun (Asplund)。星も光源もなし、UV 背景と cloudy の金属冷却は本番と同じ。
+! 本番 (hu_lv15_lsig) の &COOLING_PARAMS / &RT_PARAMS / &RT_GROUPS をそのまま使う。静止ガスなので流体の dt は
+! 音速で決まる (courant_factor=0.8 で 0.34 Myr)。本番の level 15 の dt (約 8 kyr) に合わせて courant_factor=0.02 にしてある。
+! ビルド: RT=1、DICE 空 (NIONS=4, NGROUPS=7, NPSCAL=1)。実行ディレクトリに hm12.dat と cloudy.bin への symlink を置く。1 ランクで 1 分以内。
+! 見る量: 各 output の level 3 のセルの T/mu = P/rho (全セル同じ; level 1-2 の親セルは初期値のまま)。H2 冷却の微分を直す前は数百 K から下がらない。
+&RUN_PARAMS
+hydro=.true.
+rt=.true.
+nrestart=0
+nremap=0
+nstepmax=100000
+ncontrol=10
+nsubcycle=1,1,1,1
+verbose=.false.
+/
+
+&INIT_PARAMS
+nregion=1
+region_type(1)='square'
+x_center=0.0122
+y_center=0.0122
+z_center=0.0122
+length_x=10.0
+length_y=10.0
+length_z=10.0
+exp_region=10.0
+d_region=131.579              ! nH = 100 cm^-3 (X = 0.76; units_density = mH)
+p_region=4.57826d-4           ! T/mu = 400 K  (p = d * T2 * 8.69869d-9)
+var_region(1,1)=1.0508d-3     ! Z = 0.074 * 0.0142
+var_region(1,2)=0.2           ! xHI  (H2 fraction = (1 - xHI - xHII)/2 = 0.4)
+var_region(1,3)=2d-5          ! xHII
+var_region(1,4)=1d-10         ! xHeII
+var_region(1,5)=1d-10         ! xHeIII
+/
+
+&AMR_PARAMS
+levelmin=3
+levelmax=3
+ngridmax=10000
+nexpand=1
+boxlen=0.0244                 ! kpc: dx = 3.05 pc
+/
+
+&OUTPUT_PARAMS
+noutput=10
+tout=0.01,0.02,0.05,0.1,0.2,0.5,1.0,2.0,3.0,5.0   ! Myr
+foutput=100000
+/
+
+&HYDRO_PARAMS
+gamma=1.666667
+courant_factor=0.02            ! dt = 約 7 kyr (本番の level 15 相当)
+slope_type=1
+scheme='muscl'
+riemann='hllc'
+pressure_fix=.true.
+pressure_fix_cond=1
+beta_fix=0.5
+/
+
+&COOLING_PARAMS
+cooling = .true.
+metal = .true.
+haardt_madau =.true.
+z_reion=8.5
+self_shielding =.true.
+neq_chem = .true.
+Zsolar_Asplund = .true.
+/
+
+&UNITS_PARAMS
+units_density=1.66d-24
+units_time=3.1556926d13
+units_length=3.08568025d21
+/
+
+&RT_PARAMS
+isHe=.true.
+isH2=.true.
+X=7.6d-1
+Y=2.4d-1
+rt_flux_scheme='glf'
+rt_smooth=.true.
+rt_courant_factor=0.8
+rt_c_fraction=0.01
+rt_otsa=.true.
+rt_nsubcycle=10
+uv_file='hm12.dat'
+cloudy_metal_cooling=.true.
+cloudy_metal_file='cloudy.bin'
+iPEH_group=3
+rt_isIR=.false.
+rt_isIR_alt=.true.
+rt_isIRtrap=.false.
+is_kIR_T=.true.
+rt_is_init_xion=.false.
+attn_after_chem=.true.
+rt_skip_convergence=.false.
+relax_x_by_ne=.false.
+/
+
+&RT_GROUPS
+group_egy     = 0.55, 3.3, 8.4,  12.44, 18.85,  35.079, 65.666
+groupL0       = 0.1,  1.0, 5.6,  11.20, 13.60,  24.590,  54.42
+groupL1       = 1.0,  5.6, 11.20, 13.60, 24.590, 54.42,  0.0
+spec2group    = 4,5,6,7             ! H2, HI, HeI, HeII -> pck
+group_csn(1,:) = 0.0, 0.0, 0.0, 0.0
+group_csn(2,:) = 0.0, 0.0, 0.0, 0.0
+group_csn(3,:) = 0.0, 0.0, 0.0, 0.0
+group_csn(4,:) = 2.1d-19, 0.0, 0.0, 0.0
+group_csn(5,:) = 5.0d-18, 3.007d-18, 0.0, 0.0
+group_csn(6,:) = 2.9d-18, 5.687d-19, 4.478d-18, 0.0
+group_csn(7,:) = 4.1d-19, 7.889d-20, 1.197d-18, 1.055d-18
+group_cse(1,:) = 0.0, 0.0, 0.0, 0.0
+group_cse(2,:) = 0.0, 0.0, 0.0, 0.0
+group_cse(3,:) = 0.0, 0.0, 0.0, 0.0
+group_cse(4,:) = 2.1d-19, 0.0, 0.0, 0.0
+group_cse(5,:) = 5.3d-18, 2.781d-18, 0.0, 0.0
+group_cse(6,:) = 2.8d-18, 5.042d-19, 4.130d-18, 0.0
+group_cse(7,:) = 4.1d-19, 7.456d-20, 1.142d-18, 1.001d-18
+kappaAbs= 10.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0
+kappaSc = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+/

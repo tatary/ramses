@@ -464,8 +464,12 @@ CONTAINS
 
     ! Collisional H2 cooling derivatives (calculated numerically)
     TT=T*1.0001
-    lowrleft=1.25*exp(-1.70d2/TT)*2.35d-14
-    lowrright=1.75*exp(-5.05d2/TT)*6.97d-14
+    ! TO MODIFIED 2026-12-21: the same Halle & Combes constants as the rates above. With the original HM79
+    ! constants here the tabulated derivative was (f_HM79(1.0001 T) - f_HC12(T)) / (0.0001 T): 1e3-1e6 times too
+    ! large below ~490 K (negative above), and the semi-implicit update of rt_solve_cooling froze the
+    ! temperature of H2-rich gas at a few 100 K (docs/h2_cooling_derivative.md)
+    lowrleft=1.25*exp(-1.70d2/TT*3d0)*2.35d-14*3d0
+    lowrright=1.75*exp(-5.05d2/TT*1.683)*6.97d-14*1.683
     lowr_hi=lowrleft*gamma_hi(TT,2d0)+lowrright*gamma_hi(TT,3d0)
     lowr_h2=lowrleft*gamma_h2(TT,2d0)+lowrright*gamma_h2(TT,3d0)
     lowvleft_hi=exp(-5860.0/TT)*8.09d-13*1.0d-12*sqrt(TT)*exp(-1.0d3/TT)
