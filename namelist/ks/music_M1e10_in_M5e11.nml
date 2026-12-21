@@ -56,7 +56,7 @@ ugvtk=.true.                   ! ugvtk 出力の主スイッチ (takashi で追�
 idp_ugvtk=-1
 NI_ugvtk=64
 p3_output_minmass=5d3
-SFC_output_minmass=5d3          ! 形成時の入れ子は形成時の雲の質量がこれ以上 [Msun] の SFC / 印だけ (負なら全部)。2026-12-19: SFC_rsize_min_pc=1 では印の M_SFC が半径の下限に張り付いて 1.6e3-2.5e3 Msun で 1 つも出なかったので 2d3 に下げた。2026-12-21: SFC_rsize_min_pc を 5 にしたので 5d3 に戻した (5 pc での M_SFC の分布はまだ見ていない)
+SFC_output_minmass=2d3          ! 形成時の入れ子は形成時の雲の質量がこれ以上 [Msun] の SFC / 印だけ (負なら全部)。SFC_rsize_min_pc=1 では印の M_SFC が半径の下限に張り付いて 1.6e3-2.5e3 Msun なので 2d3 (5d3 では 1 つも出なかった; 2026-12-19)。2026-12-21: SFC_rsize_min_pc を 5 にして 5d3 に上げたが、5 pc でも半径は下限で決まっていた (M5e10 job 365705 の印 1255: 密度の境界は 0.92 pc) ので、同日どちらも元に戻した
 SFC_output_at_given_age=.true.  ! C_eps1: SFC / 印の周りの入れ子を年齢 SFC_tout_Myr で出力
 SFC_tout_Myr=0.1,1.0,5.0,10.0   ! 出力する年齢 [Myr] (最大 20 個; 既定値は 0.1, 1, 3, 5, 10)
 SFC_age_output_minmass=5d4      ! 年齢出力は形成時の雲の質量 (SFC と同じ切り方; 印の mp0) がこれ以上 [Msun] の印だけ
@@ -156,7 +156,7 @@ SFC_f_star_Zdep=2
 SFC_f_rhocrop=2d0
 SFC_f_rhoSF=3d-2
 SFC_distribution='mass_weight'
-SFC_rsize_min_pc=5d0
+SFC_rsize_min_pc=1d0
 SFC_flg_thin=.false.           ! 値は読むが cooling 側 (collect_active_SFC の遮蔽解除) は未移植
 SFC_t_life=1d1
 nH_postSF=-1d2
