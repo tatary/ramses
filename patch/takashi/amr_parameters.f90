@@ -344,6 +344,10 @@ module amr_parameters
   ! (volume weighted, through the SN reservoir) instead of into the host cell every step.
   real(dp) :: E_wind_batch = 0d0   ! [erg] packet size; 0: off (wind energy into the host cell every step)
   real(dp) :: Ncell_wind = 4d0     ! radius of the wind sphere in units of the host cell width
+  ! wind_momentum (2026-12-21, docs/wind_batch.md): the packets carry the wind momentum msp0 * int mdot v f da instead of
+  ! the wind energy; it goes into the same sphere as a radial kick (same momentum density in every cell, pointing away
+  ! from the particle). No thermal energy from the packets. Needs E_wind_batch > 0 (it still sets when a packet leaves).
+  logical  :: wind_momentum = .false.
   real(dp) :: fcool_stop = -1d0    ! >0: cooling is disabled for fcool_stop x sound-crossing time after a SN (needs a free passive scalar: ivar_coolstop=nvar)
   integer  :: ivar_coolstop = -1   ! index of the cooling-stop timer scalar (set in read_hydro_params when fcool_stop>0)
   ! FG sink / BH (sink_particle_fg.f90, &SINK_PARAMS, only with sf_fg; merge_ks 2026-11-13)

@@ -118,6 +118,7 @@ module pm_commons
   real(dp),dimension(1:SNinfo_nSNmax) :: WINDinfo_E    !packet energy [code units]
   real(dp),dimension(1:3,1:SNinfo_nSNmax) :: WINDinfo_pos
   real(dp),dimension(1:6,1:SNinfo_nSNmax) :: WINDinfo_ej   ! wind_ejecta_sphere: as SNinfo_ej
+  real(dp),dimension(1:SNinfo_nSNmax) :: WINDinfo_p    ! wind_momentum: radial momentum of the packet [code units]
 
   ! Customize here for particle tags within particle types (e.g. different kind of stars).
   ! Note that the type should be integer(1) (1 byte integers) for memory concerns.

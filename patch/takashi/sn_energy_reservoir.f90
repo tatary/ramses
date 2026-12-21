@@ -24,6 +24,9 @@ module sn_energy_reservoir
   ! column 1 mass density, 2 metal density, 3..ndim+2 momentum density. Allocated only with SN_ejecta_sphere.
   ! Code mass does not change with aexp; the kinetic energy of the ejecta is part of sn_pending [erg].
   integer, parameter :: nej=ndim+2
+  ! wind_momentum (2026-12-21): ndim more columns, nej+1..nej+ndim, with the pending radial kick of the wind packets
+  ! (momentum density). Unlike the ejecta momentum its kinetic energy is not in sn_pending: apply_sn_reservoir adds
+  ! the change of the kinetic energy of the cell to the total energy, so the internal energy is untouched.
   real(dp), allocatable :: sn_pending_ej(:,:)
   ! TO ADDED: Globally identical conservative flag; no collective is needed.
   ! A scheduled levelmin subtree flush consumes every owned pending leaf.
@@ -31,6 +34,7 @@ module sn_energy_reservoir
   ! merge_ks: diagnostics, released energy [erg] and cells since the last report (rank local)
   real(dp) :: released_erg=0.0_dp
   real(dp) :: released_ej(2)=0.0_dp ! SN_ejecta_sphere: released ejecta and metal mass [code units]
+  real(dp) :: deposited_kick=0.0_dp ! wind_momentum: radial momentum put into the reservoir, sum of |dp| per packet and cell [code units]
   integer :: released_cells=0
 contains
   subroutine init_sn_reservoir()
@@ -40,7 +44,10 @@ contains
     allocate(sn_pending_coolstop(size(sn_pending))) !TO ADDED
     sn_pending=0.0_dp
     sn_pending_coolstop=0.0_dp !TO ADDED
-    if(SN_ejecta_sphere.or.wind_ejecta_sphere)then
+    if(wind_momentum)then
+      allocate(sn_pending_ej(size(sn_pending),nej+ndim))
+      sn_pending_ej=0.0_dp
+    else if(SN_ejecta_sphere.or.wind_ejecta_sphere)then
       allocate(sn_pending_ej(size(sn_pending),nej))
       sn_pending_ej=0.0_dp
     endif
@@ -50,15 +57,18 @@ contains
   ! TO MODIFIED: All ranks supply the same event list/decisions and energies in ERG.
   ! Volume weighting gives selected cells the same energy-density increment. Only owners
   ! write the reservoir; no reverse ghost accumulation is needed.
-  subroutine deposit_sn_reservoir(positions, energies, choices, coolstop, ejecta)
+  subroutine deposit_sn_reservoir(positions, energies, choices, coolstop, ejecta, kick)
     real(dp), intent(in) :: positions(:,:), energies(:)
     type(sn_radius_choice), intent(in) :: choices(:)
     logical, intent(in), optional :: coolstop ! .false.: no cooling-stop request on the host (wind packets)
     ! SN_ejecta_sphere: (6,nevent) mass, metal mass, momentum(3) [code units] and kinetic energy [erg] of the
     ! ejecta of each event; they go to the cells that receive the energy, with the same volume weights
     real(dp), intent(in), optional :: ejecta(:,:)
+    ! wind_momentum: radial momentum of each event [code units]; every cell of the sphere gets the same momentum
+    ! density kick/V_sphere, pointing from the event to the cell centre (volume weighted). Nothing in a single cell.
+    real(dp), intent(in), optional :: kick(:)
     logical :: set_coolstop
-    real(dp) :: weight
+    real(dp) :: weight, rnorm
     real(dp) :: origin(ndim), extent(ndim), scale, dx, width, volume
     real(dp) :: offset(ndim), lower(ndim), center(ndim), point(ndim), distance(ndim)
     integer :: lev, ind, idim, ig, cell, event
@@ -70,6 +80,13 @@ contains
     if(size(positions,1)/=ndim.or.size(positions,2)/=size(energies).or.size(choices)/=size(energies)) &
       call fail('event array extent mismatch')
     if(any(energies>0.0_dp))pending_possible=.true. !TO ADDED: Same global events on every rank.
+    if(present(kick))then
+      if(.not.allocated(sn_pending_ej))call fail('kick given without wind_momentum')
+      if(size(sn_pending_ej,2)<nej+ndim)call fail('kick given without wind_momentum')
+      if(size(kick)/=size(energies))call fail('kick array extent mismatch')
+      if(.not.all(ieee_is_finite(kick)).or.any(kick<0.0_dp))call fail('invalid wind momentum')
+      if(any(kick>0.0_dp))pending_possible=.true.
+    endif
     if(present(ejecta))then
       if(.not.allocated(sn_pending_ej))call fail('ejecta given without SN_ejecta_sphere or wind_ejecta_sphere')
       if(size(ejecta,1)/=nej+1.or.size(ejecta,2)/=size(energies))call fail('ejecta array extent mismatch')
@@ -95,7 +112,10 @@ contains
           lower=(xg(active(lev)%igrid(ig),:)+offset-origin)*scale
           center=(xg(active(lev)%igrid(ig),:)+(offset+dx/2.0_dp)-origin)*scale !TO ADDED: Match sphere selection arithmetic.
           do event=1,size(energies)
-            if(energies(event)==0.0_dp)cycle
+            if(energies(event)==0.0_dp)then
+              if(.not.present(kick))cycle
+              if(kick(event)==0.0_dp)cycle   ! wind_momentum: a packet has no energy but a kick (and maybe ejecta)
+            endif
             if(.not.ieee_is_finite(energies(event)).or.energies(event)<0.0_dp)call fail('invalid SN energy')
             point=positions(:,event)
             ! TO ADDED: The host is the leaf containing the event, including periodic wrapping.
@@ -119,10 +139,17 @@ contains
                 call fail('sphere has invalid injection volume')
               sn_pending(cell)=sn_pending(cell)+energies(event)/choices(event)%stats%volume
               weight=1.0_dp/choices(event)%stats%volume
+              if(present(kick))then
+                rnorm=norm2(distance)
+                if(rnorm>0.0_dp)then
+                  sn_pending_ej(cell,nej+1:nej+ndim)=sn_pending_ej(cell,nej+1:nej+ndim)+kick(event)*weight*distance/rnorm
+                  deposited_kick=deposited_kick+kick(event)*weight*volume   ! diagnostics: sum of |dp| over the cells
+                endif
+              endif
             endif
             if(present(ejecta).and.selected)then
               sn_pending(cell)=sn_pending(cell)+ejecta(nej+1,event)*weight
-              sn_pending_ej(cell,:)=sn_pending_ej(cell,:)+ejecta(1:nej,event)*weight
+              sn_pending_ej(cell,1:nej)=sn_pending_ej(cell,1:nej)+ejecta(1:nej,event)*weight
             endif
             ! TO ADDED: Other heated cells retain any old timer but receive no new request.
             if(host.and.fcool_stop>0.0_dp.and.set_coolstop)sn_pending_coolstop(cell)=1.0_dp
@@ -136,7 +163,7 @@ contains
   subroutine apply_sn_reservoir(ilevel)
     integer, intent(in) :: ilevel
     integer :: ind, ig, cell
-    real(dp) :: rho_cell, eth, cs, dx, sl, st, sd, sv, snh, st2, energy_unit
+    real(dp) :: rho_cell, eth, cs, dx, sl, st, sd, sv, snh, st2, energy_unit, ekin0
     logical :: ej
     if(.not.allocated(sn_pending))return
     dx=0.5_dp**ilevel*boxlen/real(icoarse_max-icoarse_min+1,dp)
@@ -157,6 +184,12 @@ contains
           if(metal)uold(cell,imetal)=uold(cell,imetal)+sn_pending_ej(cell,2)
           uold(cell,2:ndim+1)=uold(cell,2:ndim+1)+sn_pending_ej(cell,3:nej)
           released_ej=released_ej+sn_pending_ej(cell,1:2)*(dx**ndim)
+          if(size(sn_pending_ej,2)>nej)then ! wind_momentum: radial kick; the total energy follows the kinetic energy
+            rho_cell=max(uold(cell,1),smallr)
+            ekin0=0.5_dp*sum(uold(cell,2:ndim+1)**2)/rho_cell
+            uold(cell,2:ndim+1)=uold(cell,2:ndim+1)+sn_pending_ej(cell,nej+1:nej+ndim)
+            uold(cell,ndim+2)=uold(cell,ndim+2)+0.5_dp*sum(uold(cell,2:ndim+1)**2)/rho_cell-ekin0
+          endif
           sn_pending_ej(cell,:)=0.0_dp
         endif
         uold(cell,ndim+2)=uold(cell,ndim+2)+sn_pending(cell)/energy_unit
@@ -206,14 +239,19 @@ contains
   ! merge_ks: one line per coarse step on rank 1 (energy released into the gas since the last report)
   subroutine report_sn_reservoir
     use mpi_mod
-    real(dp) :: buf(4), tot(4)
+    real(dp) :: buf(5), tot(5)
     real(dp) :: sl, st, sd, sv, snh, st2
     integer :: info
-    buf(1)=released_erg; buf(2)=real(released_cells,dp); buf(3:4)=released_ej
+    buf(1)=released_erg; buf(2)=real(released_cells,dp); buf(3:4)=released_ej; buf(5)=deposited_kick
     tot=buf
 #ifndef WITHOUTMPI
-    call MPI_ALLREDUCE(buf,tot,4,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+    call MPI_ALLREDUCE(buf,tot,5,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
 #endif
+    if(myid==1.and.tot(5)>0.0_dp)then ! wind_momentum
+      call units(sl,st,sd,sv,snh,st2)
+      write(*,'(A,1PE16.8,A)')' SN reservoir: wind momentum deposited ',tot(5)*sd*sl**3*sv/1.989e33_dp/1e5_dp,' Msun km/s (sum of |dp| of the packets) since the last report'
+    endif
+    deposited_kick=0.0_dp
     if(myid==1.and.tot(3)>0.0_dp)then
       call units(sl,st,sd,sv,snh,st2)
       write(*,'(A,1P2E16.8,A)')' SN reservoir: released ejecta ',tot(3:4)*sd*sl**3/1.989e33_dp,' Msun (mass, metals) this coarse step'
@@ -237,7 +275,7 @@ contains
     sn_pending(parents)=0.0_dp
     sn_pending_coolstop(parents)=0.0_dp !TO ADDED
     if(allocated(sn_pending_ej))then ! SN_ejecta_sphere: same prolongation as the energy density
-      do k=1,nej
+      do k=1,size(sn_pending_ej,2)
         do ind=1,twotondim
           sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)=sn_pending_ej(parents,k)
         enddo
@@ -261,7 +299,7 @@ contains
       sn_pending_coolstop(ncoarse+(ind-1)*ngridmax+grids)=0.0_dp
     enddo
     if(allocated(sn_pending_ej))then ! SN_ejecta_sphere
-      do k=1,nej
+      do k=1,size(sn_pending_ej,2)
         sn_pending_ej(parents,k)=0.0_dp
         do ind=1,twotondim
           sn_pending_ej(parents,k)=sn_pending_ej(parents,k)+sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)/real(twotondim,dp)
@@ -287,7 +325,7 @@ contains
       values(:size(old_grids))=sn_pending_coolstop(offset+old_grids)
       sn_pending_coolstop(offset+1:offset+ngridmax)=values
       if(allocated(sn_pending_ej))then ! SN_ejecta_sphere
-        do k=1,nej
+        do k=1,size(sn_pending_ej,2)
           values=0.0_dp
           values(:size(old_grids))=sn_pending_ej(offset+old_grids,k)
           sn_pending_ej(offset+1:offset+ngridmax,k)=values
@@ -301,7 +339,7 @@ contains
     integer, intent(in) :: lev
     integer :: k
     if(.not.allocated(sn_pending_ej))return
-    do k=1,nej
+    do k=1,size(sn_pending_ej,2)
       call make_virtual_fine_dp(sn_pending_ej(1,k),lev)
     enddo
   end subroutine virtual_sn_ejecta
@@ -320,7 +358,7 @@ contains
     ! requests. Runs without SN_ejecta_sphere keep writing v2, so their files do not change.
     if(allocated(sn_pending_ej))then
       write(unit)20260907,3,allocated(sn_pending)
-      write(unit)nej
+      write(unit)size(sn_pending_ej,2)   ! nej, or nej+ndim with wind_momentum
     else
       write(unit)20260907,2,allocated(sn_pending) !TO MODIFIED: v2 adds pending host timer requests.
     endif
@@ -333,7 +371,7 @@ contains
           if(count>0)write(unit)sn_pending(ncoarse+(ind-1)*ngridmax+grids)
           if(count>0)write(unit)sn_pending_coolstop(ncoarse+(ind-1)*ngridmax+grids) !TO ADDED
           if(count>0.and.allocated(sn_pending_ej))then
-            do k=1,nej
+            do k=1,size(sn_pending_ej,2)
               write(unit)sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)
             enddo
           endif
@@ -361,7 +399,7 @@ contains
     if(version==3)then ! SN_ejecta_sphere
       read(unit,iostat=ios)nej_file
       if(ios/=0)call fail('cannot read the number of ejecta columns')
-      if(nej_file/=nej)call fail('reservoir checkpoint has a different number of ejecta columns')
+      if(nej_file/=nej.and.nej_file/=nej+ndim)call fail('reservoir checkpoint has a different number of ejecta columns')
     endif
     if(.not.present_field)return
     do lev=1,levels
@@ -395,6 +433,8 @@ contains
             if(.not.all(ieee_is_finite(values)))call fail('invalid saved pending ejecta')
             if(.not.allocated(sn_pending_ej))then
               if(any(values/=0.0_dp))call fail('enable SN_ejecta_sphere to restore pending ejecta')
+            else if(k>size(sn_pending_ej,2))then
+              if(any(values/=0.0_dp))call fail('enable wind_momentum to restore pending wind kicks')
             else
               sn_pending_ej(ncoarse+(ind-1)*ngridmax+grids,k)=values
             endif

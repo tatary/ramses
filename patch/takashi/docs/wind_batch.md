@@ -65,3 +65,40 @@ SN Ia はない)。年齢と金属量だけの関数なので、`module wind_bat
   reservoir の放出は SN 4.370e53 + 星風 4.984e52 = 4.868e53 erg。
 
 本番の解像度 (dx = 3 pc) での dt の伸びは未確認。ランク数を変えたときの一致、restart をまたぐ一致も未確認。
+
+## 運動量で入れる (`wind_momentum`、2026-12-21)
+
+`&FEEDBACK_PARAMS` の `wind_momentum=.true.` (既定 `.false.`、`E_wind_batch > 0` が必要) で、パケットは星風の
+エネルギーの代わりに運動量を運ぶ。熱は入れない。
+
+- 分解できない星風の泡は境界の混合で熱の大半を失い、殻が受け取るのはほぼ星風が運んできた運動量 `mdot v` になる
+  (Lancaster et al. 2021 などでは 1-4 倍)。倍率は入れていない (1 倍)。
+- 運動量の表は元からは無い。`get_wind_mass_loss_rate` の `mdot` と `v` から、エネルギーの表と同じ刻みで
+  `P(年齢, Z) = ∫ mdot v f da` [km/s、単位質量あたり] を作る (`module wind_batch` の `pcum_wb`、`wind_cum_mass(..., 3)`)。
+  金属量依存は fit のもの: 44 Myr までで Z = 0.01 / 0.074 / 0.1 / 1 Zsun に対して 5.2 / 18 / 22 / 81 km/s
+  (`f` = 1 のとき; エネルギーは 4.7e46 / 2.1e47 / 2.6e47 / 1.2e48 erg/Msun)。
+- パケットを出す step は今までどおり `E_wind_batch` (累積エネルギー) で決まる。パケットの運動量は、その step の前に
+  最後に越えた閾値の年齢から、この step で最後に越えた閾値の年齢 (`agemax` に達した step は `agemax`) までの
+  `msp0 × ΔP`。`wind_ejecta_sphere` の質量と同じ区間で、状態を持たない。`msp0` 倍はエネルギーと同じ。
+- 球 (半径 `Ncell_wind` × dx) の全セルに同じ運動量密度 `p / V_sphere` を、粒子からセル中心への向きで入れる (体積重み)。
+  経路は SN reservoir で、`sn_pending_ej` の列を `ndim` 本増やして持つ (`nej+1..nej+ndim`)。`apply_sn_reservoir` は
+  運動量を足す前後の運動エネルギーの差を全エネルギーに足すので、内部エネルギーは変わらない。
+- 正味の運動量 (ベクトル和) は厳密には 0 にならない。一様な格子で粒子の位置を乱数で振ると、|正味| / p は中央値 0.9%、
+  最大 3% (球のセル数 約 268)。補正はしていない。
+- restart: reservoir の trailer (v3) の列数が `nej + ndim` になる。`wind_momentum` なしで書いたファイルは読める。
+  `wind_momentum` ありで書いたファイルを `wind_momentum` なしで読むと、保留中の運動量が 0 でなければ止まる。
+- ログ: パケットごとに `WIND_MOM ... p_Msun_kms/E_erg_of_packet/r_pc/M_sphere_Msun=` (`WIND_BATCH` の行は出ない)。
+  coarse step ごとに `SN reservoir: wind momentum deposited ... Msun km/s`。
+- `agemax` より古い星の星風 (倍率なし、遅い) と `msp0 = 0` の粒子は今までどおり (熱でホストセルへ)。
+
+### 確認 (`run/wm_*`: `wb_on` の設定、DICE dw1、levelmax 8、4 ランク 14 step)
+
+- 既定値: 変更前 (572b10b7) と `amr/hydro/part/grav/rt` の 80 ファイルが bit 一致。
+- `wind_momentum=.true.`: パケット 6243 個 (エネルギーのときと同じ数)、運動量の合計 3.956e6 Msun km/s。
+  reservoir に入れた |dp| の合計との比 0.99994 (ログの桁の範囲)。最終出力の星 280 個から `f` = 1 として計算した
+  値は 4.026e6 Msun km/s (エネルギーも同じ計算で 5.039e52 erg に対しコード 4.984e52 erg; どちらも 1-2% の差は `f`)。
+  2E/p の中央値 1140 km/s。
+- `wind_momentum` + `wind_ejecta_sphere`: 同じパケットで最後まで走る。
+
+未確認: restart をまたぐ run、本番の解像度での効き (dx = 3 pc、球 200-2e4 Msun に対し粒子 1 個で約 1800 Msun km/s)。
+宇宙論的な run (`aexp` の入る単位) では確かめていない。
