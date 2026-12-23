@@ -9,6 +9,9 @@
 ! star_at_given_age / output_around_SFC_at_given_age, SFC_output_at_given_age). Fields: nH, T,
 ! v, Z, ion fractions, photon densities (RT), gravitational potential (phi_sync_for_output,
 ! saved by amr_step at the first subcycle of every level) and DM/star densities (rhoprt).
+! With ugvtk_part=.true. the formation set of an SFC / SFC marker (not the age sets, not the sets around
+! stars) also gets "ugvtk/<prefix>.<nstep>.part.vtk": the particles and sinks inside the nest
+! (ugvtk_output_particles; TO ADDED 2026-12-23, docs/ugvtk_particles.md).
 !
 ! Everything is off unless ugvtk=.true. (&OUTPUT_PARAMS; TO ADDED, ks has no master switch).
 ! Not ported from ks: the fout_* outputs (x-axis line, central box, around sinks/halos,
@@ -39,6 +42,11 @@ module output_analysis
   !          unew is not a valid state there: load_balance and make_grid_fine carry uold only, so cells of grids that
   !          changed owner at the last load balance read unew ~ 0 (nH ~ 1e-15 cm-3, |v| ~ 1e3 km/s, negative T).
   logical :: ugvtk_state_uold = .false.
+
+  ! TO ADDED 2026-12-23 (ugvtk_output_particles): set by the first call of output_uniform_data (directory made,
+  ! initial time known)
+  logical  :: ugvtk_init_done = .false.
+  real(dp) :: ugvtk_texp_ini = 0d0
 
   real(dp),allocatable,dimension(:,:) :: rhoprt   ! density from particles: 1 -> DM, 2 -> star (ks: amr_commons)
   real(dp),allocatable,dimension(:),public :: phi_sync_for_output   ! potential saved at the first subcycle (ks: poisson_commons)
@@ -428,6 +436,9 @@ CONTAINS
       !call output_uniform_data(xmin,ymin,zmin,xmax,ymax,zmax,ilevel,prefix=prefix)
       call output_uniform_data(xmin,ymin,zmin,xmax,ymax,zmax,ilevel,prefix=prefix,use_current_ufront=is_use_current_ufront, l_range=l_range)   ! TO MODIFIED 2026-11-11
     end do
+    ! TO ADDED 2026-12-23: particles and sinks inside the nest, at formation only (the age outputs carry a suffix;
+    ! not written around Pop III stars either: output_around_star has no such call)
+    if (.not. present(suffix)) call ugvtk_output_particles(prefix, pos, l_range)
     if (.not. ugvtk_in_batch) then   ! TO ADDED 2026-11-21: the prepared ufront is valid within one event / batch only
       ufront_prep_done = .false.
       call ugvtk_report_time(prefix)
@@ -608,7 +619,7 @@ CONTAINS
 
 
       !call output_uniform_data(xmin,ymin,zmin,xmax,ymax,zmax,ilevel,prefix=prefix)
-      call output_uniform_data(xmin,ymin,zmin,xmax,ymax,zmax,ilevel,prefix=prefix, use_current_ufront=is_use_current_ufront, l_range=l_range)   ! TO MODIFIED 2026-11-11
+      call output_uniform_data(xmin,ymin,zmin,xmax,ymax,zmax,ilevel,prefix=prefix,use_current_ufront=is_use_current_ufront, l_range=l_range)   ! TO MODIFIED 2026-11-11
     end do
     if (.not. ugvtk_in_batch) then   ! TO ADDED 2026-11-21: the prepared ufront is valid within one event / batch only
       ufront_prep_done = .false.
@@ -1105,6 +1116,8 @@ CONTAINS
       end if
 
       ifirst = 1
+      ugvtk_texp_ini = texp_ini   ! TO ADDED 2026-12-23: for ugvtk_output_particles
+      ugvtk_init_done = .true.
     endif
 
     !prefix for output file
@@ -1802,6 +1815,288 @@ CONTAINS
 
 
   end subroutine output_uniform_data
+
+  !#######################################################################################
+  ! ugvtk_output_particles (TO ADDED 2026-12-23, docs/ugvtk_particles.md): the particles and the sinks inside
+  ! the nest of one output event, in one file "ugvtk/<prefix>.<nstep>.part.vtk" (legacy VTK POLYDATA, binary,
+  ! double precision: a level 24 cell is 1e-7 of the box, beyond single precision). Called by output_around_SFC
+  ! after the grid files of a formation set (new SFC / SFC marker; the marker itself is created after the output
+  ! and is not in the file); off unless ugvtk_part=.true. (&OUTPUT_PARAMS).
+  !
+  ! Region: the cube of the level max(coarsest level of the set, nlevelmax - ugvtk_part_lrange + 1), i.e.
+  ! NI_ugvtk cells of that level on a side, centred on the event (ugvtk_part_lrange <= 0: the whole set). The
+  ! nominal cube, clipped to the box; the grid file of that level is the same cube snapped to its cells.
+  !
+  ! Written: every particle except tracers and sink cloud particles (those only sample the sinks), then the
+  ! sinks (family 100). Units as in the grid files: positions in physical pc from the corner of the box (same
+  ! frame as ORIGIN), velocities in km/s (vp * scale_v, as vx/vy/vz of the gas), masses in Msun. age[Myr] is
+  ! the proper time since tp for the families 2-8 (star, Pop III, SN, dead, BH, SFC, PSC) and since tsink for
+  ! the sinks, -1 otherwise; tp_code and zp are the raw arrays (zp of an SFC marker is -radius, tp of a
+  ! FAM_P3WAIT marker the time left), mass0[Msun] is mp0 (0 without INIT_STELLAR_MASS). The particles are
+  ! where the particle integrator has them at this instant: positions synchronous with the gas of the level
+  ! that owns them, velocities as stored (the leapfrog is not re-synchronised here).
+  !#######################################################################################
+  subroutine ugvtk_output_particles(prefix, pos, l_range)
+    use amr_commons
+    use pm_commons
+    implicit none
+    character(len=*), intent(IN) :: prefix
+    real(dp), dimension(1:3), intent(IN) :: pos
+    integer, intent(IN) :: l_range   ! number of levels of the set (the caller's l_range)
+
+    integer, parameter :: ncol = 13, LUN = 12
+    integer, parameter :: family_sink = 100   ! family number of the sinks in the file
+    real(dp), parameter :: yr = 3.15569d+07, pc_cgs = 3.08568d18
+    character(len=256), parameter :: SubDir = 'ugvtk'
+
+    integer :: lmin_set, lmax_set, lpart, ilevel, igrid, jgrid, ipart, jpart, npart1, next_part, ipass
+    integer :: nmy, ntot, nsink_in, nall, isink, i, info, icpu, fam
+    integer(kind=8) :: ntot8
+    integer, dimension(1:ncpu) :: cnt, dsp
+    real(dp) :: scale_nH, scale_T2, scale_l, scale_d, scale_t, scale_v, scale_msun, scale_u, scale_t_Myr
+    real(dp) :: halfwidth, tMyr, tprop, tbirth
+    real(dp), dimension(1:3) :: xlo, xhi
+    real(dp), allocatable, dimension(:,:) :: my_val, all_val
+    real(kind=8), allocatable, dimension(:,:) :: tmp3
+    real(kind=8), allocatable, dimension(:) :: tmp1
+    integer(kind=4), allocatable, dimension(:) :: itmp
+    real(kind=8) :: t0, t1
+    character(len=80)  :: nchar, str1
+    character(len=160) :: filename, filename_tmp, title_str
+    character(len=512) :: buffer
+    character(len=1)   :: lf
+    character(len=14), dimension(8:13), parameter :: colname = (/ 'id            ', 'family        ', &
+      'age[Myr]      ', 'tp_code       ', 'zp            ', 'mass0[Msun]   ' /)
+
+    if (.not. ugvtk_part) return
+    if (.not. ugvtk_init_done) return   ! no grid file was written (no level of the set fits)
+    call ugvtk_set_range(l_range, lmin_set, lmax_set)
+    if (lmin_set < 0) return
+    t0 = MPI_WTIME()
+
+    ! region
+    lpart = lmin_set
+    if (ugvtk_part_lrange > 0) lpart = min(max(lmin_set, nlevelmax - ugvtk_part_lrange + 1), lmax_set)
+    scale_u = boxlen/dble(icoarse_max-icoarse_min+1)
+    halfwidth = 0.5d0 * 0.5d0**lpart * NI_ugvtk * scale_u
+    xlo(1:3) = max(pos(1:3) - halfwidth, 0d0)
+    xhi(1:3) = min(pos(1:3) + halfwidth, boxlen)
+
+    call units(scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
+    scale_msun = scale_d*scale_l**3/1.989d33
+    scale_t_Myr = (scale_t/aexp**2)/yr/1.d6   ! as tMyr of the grid files (cf. getAgeGyr)
+    tMyr = (texp - ugvtk_texp_ini)*scale_t_Myr
+
+    ! local particles inside the region: count, then fill (the particles hang on the grids of this rank)
+    nmy = 0
+    do ipass = 1, 2
+      if (ipass == 2) then
+        allocate(my_val(1:ncol,1:max(nmy,1)))
+        nmy = 0
+      end if
+      do ilevel = levelmin, nlevelmax
+        igrid = headl(myid,ilevel)
+        do jgrid = 1, numbl(myid,ilevel)
+          npart1 = numbp(igrid)
+          if (npart1 > 0) then
+            ipart = headp(igrid)
+            do jpart = 1, npart1
+              next_part = nextp(ipart)
+              if (.not. (is_tracer(typep(ipart)) .or. is_cloud(typep(ipart)))) then
+                if (all(xp(ipart,1:3) >= xlo(1:3)) .and. all(xp(ipart,1:3) < xhi(1:3))) then
+                  nmy = nmy + 1
+                  if (ipass == 2) then
+                    fam = typep(ipart)%family
+                    my_val(1:3,nmy) = xp(ipart,1:3)*scale_l/pc_cgs
+                    my_val(4:6,nmy) = vp(ipart,1:3)*scale_v/1d5
+                    my_val(7,nmy)   = mp(ipart)*scale_msun
+                    my_val(8,nmy)   = dble(idp(ipart))
+                    my_val(9,nmy)   = dble(fam)
+                    my_val(10,nmy)  = -1d0
+                    my_val(11,nmy)  = 0d0
+                    my_val(12,nmy)  = 0d0
+                    my_val(13,nmy)  = 0d0
+                    if (allocated(tp)) then
+                      my_val(11,nmy) = tp(ipart)
+                      if (fam >= 2 .and. fam <= 8) then
+                        tbirth = tp(ipart)
+                        if (use_proper_time) then
+                          tprop = tbirth
+                        else
+                          call getProperTime(tbirth, tprop)
+                        end if
+                        my_val(10,nmy) = (texp - tprop)*scale_t_Myr
+                      end if
+                    end if
+                    if (allocated(zp)) my_val(12,nmy) = zp(ipart)
+#ifdef INIT_STELLAR_MASS
+                    if (allocated(mp0)) my_val(13,nmy) = mp0(ipart)*scale_msun
+#endif
+                  end if
+                end if
+              end if
+              ipart = next_part
+            end do
+          end if
+          igrid = next(igrid)
+        end do
+      end do
+    end do
+
+    ! gather on rank 1
+    cnt(:) = 0
+    cnt(myid) = nmy
+#ifndef WITHOUTMPI
+    call MPI_ALLREDUCE(MPI_IN_PLACE, cnt, ncpu, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, info)
+#endif
+    ntot8 = 0
+    do icpu = 1, ncpu
+      ntot8 = ntot8 + cnt(icpu)
+    end do
+    ! the gather counts are default integers: give up on a set too large for them (make the region smaller)
+    if (ntot8*ncol > int(huge(1),8) - int(ncol,8)*(nsinkmax+1)) then
+      if (myid == 1) print '(A,I0,A)', ' (ugvtk_output_particles) WARNING: ', ntot8, &
+        ' particles in the region, too many for one file: not written (lower ugvtk_part_lrange)'
+      deallocate(my_val)
+      return
+    end if
+    ntot = int(ntot8)
+
+    ! sinks inside the region (global arrays, the same on every rank)
+    nsink_in = 0
+    if (myid == 1 .and. sink .and. allocated(xsink)) then
+      do isink = 1, nsink
+        if (all(xsink(isink,1:3) >= xlo(1:3)) .and. all(xsink(isink,1:3) < xhi(1:3))) nsink_in = nsink_in + 1
+      end do
+    end if
+    nall = ntot + nsink_in
+
+    if (myid == 1) then
+      allocate(all_val(1:ncol,1:max(nall,1)))
+    else
+      allocate(all_val(1:ncol,1:1))
+    end if
+#ifndef WITHOUTMPI
+    dsp(1) = 0
+    do icpu = 2, ncpu
+      dsp(icpu) = dsp(icpu-1) + cnt(icpu-1)*ncol
+    end do
+    cnt(:) = cnt(:)*ncol
+    call MPI_GATHERV(my_val, nmy*ncol, MPI_DOUBLE_PRECISION, all_val, cnt, dsp, MPI_DOUBLE_PRECISION, 0, &
+      MPI_COMM_WORLD, info)
+#else
+    all_val(1:ncol,1:nmy) = my_val(1:ncol,1:nmy)
+#endif
+    deallocate(my_val)
+    if (myid /= 1) then
+      deallocate(all_val)
+      return
+    end if
+
+    i = ntot
+    if (nsink_in > 0) then
+      do isink = 1, nsink
+        if (all(xsink(isink,1:3) >= xlo(1:3)) .and. all(xsink(isink,1:3) < xhi(1:3))) then
+          i = i + 1
+          all_val(1:3,i) = xsink(isink,1:3)*scale_l/pc_cgs
+          all_val(4:6,i) = vsink(isink,1:3)*scale_v/1d5
+          all_val(7,i)   = msink(isink)*scale_msun
+          all_val(8,i)   = dble(idsink(isink))
+          all_val(9,i)   = dble(family_sink)
+          all_val(10,i)  = -1d0
+          all_val(11,i)  = 0d0
+          all_val(12,i)  = 0d0
+          all_val(13,i)  = 0d0
+          if (allocated(tsink)) then
+            all_val(11,i) = tsink(isink)
+            tbirth = tsink(isink)
+            if (use_proper_time) then
+              tprop = tbirth
+            else
+              call getProperTime(tbirth, tprop)
+            end if
+            all_val(10,i) = (texp - tprop)*scale_t_Myr
+          end if
+        end if
+      end do
+    end if
+
+    ! file (written under a temporary name and renamed when complete, as the grid files)
+    write(nchar,'(I0)') nstep
+    filename = TRIM(SubDir)//'/'//TRIM(prefix)//'.'//TRIM(nchar)//'.part.vtk'
+    filename_tmp = TRIM(filename)//'.tmp'
+    write(title_str,'(A,I0,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)') 'RAMSES particles in the ugvtk nest levels=', lmin_set, '-', &
+      lmax_set, ' level_part=', lpart, ' nstep_coarse=', nstep_coarse, ' nstep=', nstep, ' NI=', NI_ugvtk, &
+      ' nsink=', nsink_in
+    lf = char(10)
+    allocate(tmp3(1:3,1:max(nall,1)), tmp1(1:max(nall,1)), itmp(1:max(2*nall,1)))
+
+    open(LUN, file=filename_tmp, form="unformatted", ACCESS='stream', convert='BIG_ENDIAN', status='replace')
+    buffer = "# vtk DataFile Version 4.0"//lf ;     write (LUN, err=999) trim(buffer)
+    buffer = TRIM(title_str)//lf              ;     write (LUN, err=999) trim(buffer)
+    buffer = "BINARY"//lf                     ;     write (LUN, err=999) trim(buffer)
+    buffer = "DATASET POLYDATA"//lf           ;     write (LUN, err=999) trim(buffer)
+
+    buffer = "FIELD FieldData 4"//lf          ;     write (LUN, err=999) trim(buffer)
+    buffer = "REDSHIFT 1 1 double"//lf        ;     write (LUN, err=999) trim(buffer)
+    write (LUN, err=999) real(1d0/aexp - 1d0, 8)
+    buffer = lf//"TIME 1 1 double"//lf        ;     write (LUN, err=999) trim(buffer)
+    write (LUN, err=999) real(tMyr, 8)
+    buffer = lf//"BOXMIN[pc] 3 1 double"//lf  ;     write (LUN, err=999) trim(buffer)
+    write (LUN, err=999) real(xlo(1:3)*scale_l/pc_cgs, 8)
+    buffer = lf//"BOXMAX[pc] 3 1 double"//lf  ;     write (LUN, err=999) trim(buffer)
+    write (LUN, err=999) real(xhi(1:3)*scale_l/pc_cgs, 8)
+
+    write (str1, '(A,x,I0,x,A)') "POINTS", nall, "double"
+    buffer = lf//trim(str1)//lf               ;     write (LUN, err=999) trim(buffer)
+    if (nall > 0) then
+      tmp3(1:3,1:nall) = all_val(1:3,1:nall)
+      write (LUN, err=999) tmp3(1:3,1:nall)
+
+      ! one vertex per particle (without cells a viewer shows nothing)
+      write (str1, '(A,x,I0,x,I0)') "VERTICES", nall, 2*nall
+      buffer = lf//trim(str1)//lf             ;     write (LUN, err=999) trim(buffer)
+      do i = 1, nall
+        itmp(2*i-1) = 1
+        itmp(2*i)   = i - 1
+      end do
+      write (LUN, err=999) itmp(1:2*nall)
+
+      write (str1, '(A,x,I0)') "POINT_DATA", nall
+      buffer = lf//trim(str1)//lf             ;     write (LUN, err=999) trim(buffer)
+      buffer = "VECTORS velocity[km/s] double"//lf ;  write (LUN, err=999) trim(buffer)
+      tmp3(1:3,1:nall) = all_val(4:6,1:nall)
+      write (LUN, err=999) tmp3(1:3,1:nall)
+      buffer = lf//"SCALARS mass[Msun] double 1"//lf ;  write (LUN, err=999) trim(buffer)
+      buffer = "LOOKUP_TABLE default"//lf     ;     write (LUN, err=999) trim(buffer)
+      tmp1(1:nall) = all_val(7,1:nall)
+      write (LUN, err=999) tmp1(1:nall)
+      do i = 8, ncol
+        if (i == 9) then
+          buffer = lf//"SCALARS "//trim(colname(i))//" int 1"//lf ;     write (LUN, err=999) trim(buffer)
+          buffer = "LOOKUP_TABLE default"//lf ;     write (LUN, err=999) trim(buffer)
+          itmp(1:nall) = nint(all_val(i,1:nall))
+          write (LUN, err=999) itmp(1:nall)
+        else
+          buffer = lf//"SCALARS "//trim(colname(i))//" double 1"//lf ;  write (LUN, err=999) trim(buffer)
+          buffer = "LOOKUP_TABLE default"//lf ;     write (LUN, err=999) trim(buffer)
+          tmp1(1:nall) = all_val(i,1:nall)
+          write (LUN, err=999) tmp1(1:nall)
+        end if
+      end do
+    end if
+    close(LUN)
+    call ugvtk_finish_file(filename_tmp, filename, .true.)
+    goto 1000
+999 continue
+    close(LUN, status='delete')
+    call ugvtk_finish_file(filename_tmp, filename, .false.)
+1000 continue
+    deallocate(all_val, tmp3, tmp1, itmp)
+    t1 = MPI_WTIME()
+    print '(A,A,A,I0,A,I0,A,I0,A,F8.2,A)', ' (ugvtk_output_particles) ', TRIM(filename), ': ', ntot, ' particles + ', &
+      nsink_in, ' sinks inside the level ', lpart, ' cube, ', t1 - t0, ' s'
+  end subroutine ugvtk_output_particles
 
   !#######################################################################################
   ! ugvtk_set_range (TO ADDED 2026-11-11): the level range a nest of l_range levels actually gets,

@@ -1350,3 +1350,7 @@ SN の泡の中の粗い level (例: level 14、7e8 K) が律速のとき、`nsu
   `MPI_ALLREDUCE` を直接重力を持つ sink の分だけに、かたまりのループの OpenMP 化 (`omp_poisson`)。手元の試験
   (1 level、4 ランク、1 / 4 スレッド) では変更前と出力が一致。未確認: 本番での時間 (job 363724 は force 15732 秒の
   98% がここ)、Intel MPI での一致、細分化のある level。
+- 2026-12-23 ugvtk の範囲内の粒子と sink の出力 `ugvtk_part` / `ugvtk_part_lrange` (`docs/ugvtk_particles.md`):
+  SFC / SFC marker の形成時の組だけ (年齢ごとの出力と Pop III のまわりには付けない)。手元の試験 (領域型の初期条件、
+  4 ランク) のみ。本番 namelist 2 つに `ugvtk_part=.true.`, `ugvtk_part_lrange=12` を入れた。未確認: 宇宙論ラン (DM 粒子、年齢の換算)、Intel、粒子数の多い
+  範囲での時間とメモリ。別件: 粗い level の格子の `rhostar` の積分が粒子の和より少し小さい (level 5 で 1.5%)。

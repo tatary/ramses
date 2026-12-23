@@ -55,6 +55,8 @@ restart_hrs=1.0
 ugvtk=.true.                   ! ugvtk 出力の主スイッチ (takashi で追加; ks では常に on)。fout_* 系は未移植
 idp_ugvtk=-1
 NI_ugvtk=64
+ugvtk_part=.true.               ! SFC marker の形成時の組に、範囲内の粒子と sink のファイル (SFC<idp>.<nstep>.part.vtk) を足す (docs/ugvtk_particles.md)
+ugvtk_part_lrange=12           ! 粒子の範囲 = 最大 level から 12 段目の立方体 (SFC の組全体)
 p3_output_minmass=5d3
 SFC_output_minmass=2d3          ! 形成時の入れ子は形成時の雲の質量がこれ以上 [Msun] の SFC / 印だけ (負なら全部)。SFC_rsize_min_pc=1 では印の M_SFC が半径の下限に張り付いて 1.6e3-2.5e3 Msun なので 2d3 (5d3 では 1 つも出なかった; 2026-12-19)。2026-12-21: SFC_rsize_min_pc を 5 にして 5d3 に上げたが、5 pc でも半径は下限で決まっていた (M5e10 job 365705 の印 1255: 密度の境界は 0.92 pc) ので、同日どちらも元に戻した
 SFC_output_at_given_age=.true.  ! C_eps1: SFC / 印の周りの入れ子を年齢 SFC_tout_Myr で出力

@@ -297,6 +297,9 @@ module amr_parameters
   logical  :: ugvtk = .false.          !master switch of the ugvtk output (ks has none: there the output is always on)
   integer  :: idp_ugvtk = -1           !idp of the star followed by the ugvtk output at formation and at given ages (no output if negative)
   integer  :: NI_ugvtk = 64            !cells on a side of each ugvtk level
+  ! TO ADDED 2026-12-23: particles and sinks inside the nest, one file per set (ugvtk_output_particles, docs/ugvtk_particles.md)
+  logical  :: ugvtk_part = .false.     !also write ugvtk/SFC<idp>.<nstep>.part.vtk with the formation set of an SFC / SFC marker
+  integer  :: ugvtk_part_lrange = 12   !the region is the cube of the level nlevelmax - ugvtk_part_lrange + 1 (not coarser than the set; <= 0: the whole set)
   logical  :: SFC_output_at_given_age = .false. !ugvtk output around every SFC / SFC marker at the ages SFC_tout_Myr (expensive)
   ! TO ADDED 2026-11-27: the ages of that output [Myr] (&OUTPUT_PARAMS; ks: fixed list 0.1, 1, 3, 5, 10). Entries <= 0 are unused.
   ! The file suffix is made from the value: _3Myr for whole Myr, otherwise _100kyr (rounded to 1 kyr)

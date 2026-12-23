@@ -117,7 +117,7 @@ subroutine read_params
   namelist/output_params/noutput,foutput,aout,tout &
   & ,tend,delta_tout,aend,delta_aout,gadget_output,walltime_hrs &
   & ,minutes_dump,restart_hrs,dtexpout_Myr &
-  & ,ugvtk,idp_ugvtk,NI_ugvtk,SFC_output_at_given_age,p3_output_minmass,SFC_output_minmass,SFC_tout_Myr & ! ugvtk (merge_ks; the minmass ones also in &SF_PARAMS)
+  & ,ugvtk,idp_ugvtk,NI_ugvtk,ugvtk_part,ugvtk_part_lrange,SFC_output_at_given_age,p3_output_minmass,SFC_output_minmass,SFC_tout_Myr & ! ugvtk (merge_ks; the minmass ones also in &SF_PARAMS)
   & ,SFC_age_output_minmass
   namelist/amr_params/levelmin,levelmax,ngridmax,ngridtot &
   & ,npartmax,nparttot,nexpand,boxlen,nlevel_collapse
