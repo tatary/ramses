@@ -56,7 +56,7 @@ slope_type=1
 scheme='muscl'
 riemann='hllc'
 pressure_fix=.true.
-pressure_fix_cond=1
+pressure_fix_cond=3     ! 本番 (namelist/dice/hybrid, ks MUSIC) と同じ; 2026-12-23
 beta_fix=0.5
 /
 

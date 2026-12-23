@@ -135,9 +135,29 @@ ks M5e10 を `wind_momentum` 入りのバイナリで再開すると 8 分で止
 ### pressure_fix_cond=3 の safety net (2026-12-21、`godunov_fine.f90` の `set_uold`)
 
 保存形の熱エネルギーが 0 以下で、dual energy も正でない (有限) セル、および dual energy が正でも運動エネルギーに
-足すと消えるセルは、run を止めずに T/mu = 10 K の内部エネルギーに置き換える。置き換えた回数は coarse step ごとに
+足すと消えるセルは、run を止めずに T/mu = T2_min_fix (0.01 K、冷却ルーチンの下限; 2026-12-23 に 10 K から変更) の内部エネルギーに置き換える。置き換えた回数は coarse step ごとに
 `pressure rescue: N cell updates ...` と 1 行出る (0 のときは出ない)。NaN / 無限大は今までどおり止める。
 
 テスト: 上の表の「r に比例、T_wind_ejecta=0」(2 step 目に停止していた) が最後まで走り、coarse step あたり
 20–94 回の置き換え。「r に比例、1e4 K」と細工なしの run は置き換え 0 回で、細工なしの run の出力は変更前と
 bit 一致 (92 ファイル)。
+
+### pressure fix の集計と dual energy の -P dV (2026-12-23、`godunov_fine.f90`)
+
+- **集計**: 全エネルギーを置き換えたセル更新の数と足した熱エネルギーを coarse step ごとに
+  `pressure fix: N cell updates replaced, thermal energy added X erg` と出す (どの `pressure_fix_cond` でも、0 回なら出さない)。
+- **最低温度**: safety net の温度を冷却ルーチンの下限 `T2_min_fix` (T/mu = 0.01 K) にそろえた (10 K から変更)。
+- **-P dV**: dual energy の変化を `-eold*a` から `eold*(exp(-a)-1)` に変えた (a = (gamma-1) div v dt、eold > 0 のとき)。
+  de/dt = -(gamma-1) e div v の 1 step の解で、a の 1 次までは同じ、a > 1 でも符号が変わらない。
+  この値が使われるのは pressure fix が置き換えたセルだけ。
+
+テスト (上と同じ再現ケース、14 coarse step の合計):
+
+| ケース | 式 | 最低温度への置き換え | 置き換え全体 |
+|---|---|---|---|
+| T_wind_ejecta=0 | -eold*a | 372 | 1477 |
+| T_wind_ejecta=0 | 1/(1+a) (試しただけ) | 350 | 1476 |
+| T_wind_ejecta=0 | exp(-a) | 371 | 1480 |
+| T_wind_ejecta=1e4 K | exp(-a) | 0 | 1456 |
+
+細工なしの run は置き換え 0 回で、出力は変更前と bit 一致 (92 ファイル)。

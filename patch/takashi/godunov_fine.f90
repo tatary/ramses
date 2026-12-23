@@ -145,6 +145,7 @@ subroutine set_uold(ilevel)
   use hydro_commons
   use poisson_commons
   use mpi_mod
+  use cooling_module, only: T2_min_fix   ! same value as in rt_cooling_module (cooling_fine uses this one too)
   implicit none
   integer::ilevel
   !---------------------------------------------------------
@@ -155,11 +156,14 @@ subroutine set_uold(ilevel)
   real(dp)::scale,d,u,v,w
   real(dp)::e_kin,e_cons,e_prim,e_trunc,div,dx
   ! pressure_fix_cond=3 safety net (2026-12-21): cells whose conservative and dual thermal energies are both
-  ! non-positive get the thermal energy of T/mu = T2_rescue_floor instead of stopping the run; counted and
+  ! non-positive get the thermal energy of T/mu = T2_min_fix (the floor of the cooling routines) instead of stopping the run; counted and
   ! reported once per coarse step
-  real(dp),parameter::T2_rescue_floor=10d0   ! [K]
   integer,save::nrescue_floor=0
   integer::nrescue_tot,info
+  ! diagnostics of the pressure fix (2026-12-23): cell updates whose total energy was replaced (any
+  ! pressure_fix_cond, the floor rescues included) and the thermal energy this added, since the last report
+  real(dp),save::fix_stat(2)=0d0   ! number of cell updates, added energy [code energy]
+  real(dp)::fix_tot(2),e_before
   real(dp)::scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2,e_floor
 #if NENER>0
   integer::irad
@@ -238,6 +242,7 @@ subroutine set_uold(ilevel)
         div=abs(divu(ind_cell))*dx/dtnew(ilevel)
         e_trunc=beta_fix*d*max(div,3.0d0*hexp*dx)**2
 
+        e_before=uold(ind_cell,ndim+2)
         select case(pressure_fix_cond)
          case(0)
           ! Original RAMSES criterion
@@ -270,7 +275,7 @@ subroutine set_uold(ilevel)
               uold(ind_cell,ndim+2) = e_prim + e_kin
             else if (abs(e_prim) <= huge(1d0)) then
               ! both thermal energies are non-positive (finite): temperature floor instead of stopping
-              e_floor = d*T2_rescue_floor/scale_T2/(gamma-1d0)
+              e_floor = d*T2_min_fix/scale_T2/(gamma-1d0)
               uold(ind_cell,ndim+2) = e_floor + e_kin
               nrescue_floor = nrescue_floor+1
             else
@@ -285,7 +290,7 @@ subroutine set_uold(ilevel)
           end if
           if (abs(uold(ind_cell,ndim+2)) <= huge(1d0) .and. uold(ind_cell,ndim+2) - e_kin <= 0d0) then
             ! a positive dual energy too small to survive the sum with the kinetic energy: same temperature floor
-            e_floor = d*T2_rescue_floor/scale_T2/(gamma-1d0)
+            e_floor = d*T2_min_fix/scale_T2/(gamma-1d0)
             uold(ind_cell,ndim+2) = e_floor + e_kin
             nrescue_floor = nrescue_floor+1
           end if
@@ -294,17 +299,30 @@ subroutine set_uold(ilevel)
             call clean_stop
           end if
         end select
+        if(uold(ind_cell,ndim+2)/=e_before)then
+          fix_stat(1)=fix_stat(1)+1d0
+          fix_stat(2)=fix_stat(2)+(uold(ind_cell,ndim+2)-e_before)*dx**ndim
+        endif
       end do
     end if
   end do
 
+  if(pressure_fix.and.ilevel==levelmin)then
+    fix_tot=fix_stat
+#ifndef WITHOUTMPI
+    call MPI_ALLREDUCE(fix_stat,fix_tot,2,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+#endif
+    if(myid==1.and.fix_tot(1)>0d0)write(*,'(a,es12.5,a,es12.4,a)')' pressure fix: ',fix_tot(1), &
+      & ' cell updates replaced, thermal energy added ',fix_tot(2)*scale_d*scale_l**3*scale_v**2,' erg since the last report'
+    fix_stat=0d0
+  endif
   if(pressure_fix.and.pressure_fix_cond==3.and.ilevel==levelmin)then
     nrescue_tot=nrescue_floor
 #ifndef WITHOUTMPI
     call MPI_ALLREDUCE(nrescue_floor,nrescue_tot,1,MPI_INTEGER,MPI_SUM,MPI_COMM_WORLD,info)
 #endif
-    if(myid==1.and.nrescue_tot>0)write(*,'(a,i0,a,f6.1,a)')' pressure rescue: ',nrescue_tot, &
-      & ' cell updates with non-positive thermal energy set to T/mu = ',T2_rescue_floor,' K since the last report'
+    if(myid==1.and.nrescue_tot>0)write(*,'(a,i0,a,es8.1,a)')' pressure rescue: ',nrescue_tot, &
+      & ' cell updates with non-positive thermal energy set to T/mu = ',T2_min_fix,' K since the last report'
     nrescue_floor=0
   endif
 
@@ -384,7 +402,7 @@ subroutine add_pdv_source_terms(ilevel)
   integer::i,ind,iskip,nx_loc,ind_cell1
   integer::ncache,igrid,ngrid,idim,id1,ig1,ih1,id2,ig2,ih2
   integer,dimension(1:3,1:2,1:8)::iii,jjj
-  real(dp)::scale,dx,dx_loc,d,u,v,w,eold
+  real(dp)::scale,dx,dx_loc,d,u,v,w,eold,pdv_a
 
   integer ,dimension(1:nvector)::ind_grid,ind_cell
   integer ,dimension(1:nvector,0:twondim)::igridn
@@ -495,8 +513,16 @@ subroutine add_pdv_source_terms(ilevel)
           end do
 #endif
           ! Add -pdV term
-          enew(ind_cell(i))=enew(ind_cell(i)) &
-          & -(gamma-1.0d0)*eold*divu_loc(i)*dtnew(ilevel)
+          ! 2026-12-23: for eold > 0 the change is eold*(exp(-a)-1), a = (gamma-1) div v dt, instead of -eold*a:
+          ! the adiabatic solution of de/dt = -(gamma-1) e div v over the step. The same to first order, but the
+          ! linear form changes the sign of the dual energy when a > 1 (cold gas in a strongly diverging flow;
+          ! docs/wind_batch.md).
+          pdv_a=(gamma-1.0d0)*divu_loc(i)*dtnew(ilevel)
+          if(eold>0.0d0)then
+            enew(ind_cell(i))=enew(ind_cell(i))+eold*(exp(-pdv_a)-1.0d0)
+          else
+            enew(ind_cell(i))=enew(ind_cell(i))-eold*pdv_a
+          endif
         end do
       end if
 
