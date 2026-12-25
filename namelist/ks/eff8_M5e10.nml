@@ -1,0 +1,291 @@
+! eff8_M5e10: 並列化効率の試験 (2026-12-25)。music_M5e10_in_M1e12 の output_00022 を Mera (改造版) で 128 ランクに
+! 書き直したものから 8 ノード x 16 ランク x 7 スレッドで 3 coarse step。jobfiles/xd/ks/eff8_M5e10.sh が使う。
+! music_M5e10_in_M1e12.nml との違いは "eff8:" の付いた 4 行だけ。
+! 5e10 Msun (z=12) を 1e12 Msun (z=6) に埋め込んだ MUSIC 初期条件 (5sigmaM5e10 の後継)。箱 12.8556 Mpc/h、初期条件 level 8-13
+! ks の Pop II 比較ラン C_eps1 (4sigmaM10/pop2_compare/C_eps1/C_eps1.sh = 本番 ngridmax_intel.sh + 局所 Pop II の 5 項目) に
+! 物理をそろえた patch/takashi 用の namelist (2026-11-27)。元は namelist/ks/ngridmax_music.nml (2026-11-30 に削除、ngridmax_fire3.nml の omega_b=0.0494 版)。
+! ビルド: bin/Makefile.xd_ks_intel (oneAPI, OPENMP=1; bin_ks/ で組む)。job script: jobfiles/xd/ks/music_M5e10_in_M1e12.sh
+! (16 ノード、256 ランク x 7 スレッド; ngridmax は flat (1792 ランク、ngridmax=450000、npartmax=2000000) の 7 倍 = 総量は同じ、npartmax は境界粒子に合わせて 3.2e7)。
+! `!KS` の行は ks の値のままだが patch/takashi に無い項目。`!TO` は takashi 側で意味や名前が違う項目の注記。
+! job script が sed で埋める: nrestart。初期条件・SED・cloudy は job script が張る symlink (ICS, SED, cloudy/) を相対パスで読む。
+&RUN_PARAMS
+cosmo=.true.
+pic=.true.
+poisson=.true.
+hydro=.true.
+rt=.true.
+sink=.true.                    ! bhpop3: Pop III 残骸から BH sink (sf_fg なので sink_particle_fg.f90)
+nrestart=0
+nstepmax=528                   ! eff8: output_00022 (coarse step 525) から 3 step
+restart_remap=.true.           ! eff8: 単一分割で書き直した output なので、再開直後の load balance で two-tier を組み直す
+nremap=1
+nsubcycle=2*1,25*2               ! 2026-12-11: level 10-13 も 2 (以前は 6*1)。dynamic_subcycle で細かい側の段数が減った分、coarse step を最大 16 倍 (実時間 30 分以内が目安) まで延ばして coarse step ごとの固定費を薄める
+dynamic_subcycle=.true.          ! 2026-12-09: 細かい level が短い刻みを要らないときはその段を 1 回で進める (nsubcycle は上限; TODO.md 3e)
+ncontrol=1
+verbose=.false.
+cost_weighting=.true.
+two_tier_balance=.true.        ! 2 層 domain decomposition
+two_tier_level=-1              ! Ls は balance のたびに全候補を採点して選ぶ (ks 本番は固定 13)
+omp_cg=.true.                  ! CG の反復もスレッド化 (7 スレッドの DICE 本番と同じ)
+timer_sf_wait=.true.            ! 計測用 (2026-12-09): star formation の timer を sf - * に小分けし、集団通信の前に MPI_BARRIER。内訳が分かったら外す
+!KS clumpfind=.false.
+!KS fof_find=.false.           ! fof.f90 / fof_commons.f90
+/
+!KS &FOF_PARAMS
+!KS fof_level=8
+!KS npmin=20
+!KS f_fof=0.25
+!KS /
+&POISSON_PARAMS
+cic_levelmax=100
+cg_auto=.true.                 ! level ごとに multigrid / CG を実測で選ぶ (cg_auto_every coarse step ごと)
+cg_auto_every=20
+cg_warm_start=.false.          ! warm start は zoom の高赤方偏移ランでは逆効果なので使わない
+/
+&OUTPUT_PARAMS
+aend=0.167
+aout=0.0769231                 ! z = 12 (最後の出力は aend)
+noutput=1
+dtexpout_Myr=5.0               !TO ks の dtexpout_Myr=5 と同じ間隔: 開始 (aexp_ini) からの固有時間で 5 Myr ごとに出力 (移植 2026-11-27)
+foutput=1000000
+walltime_hrs=23.5              !TO ks の maxruntime=23.5
+minutes_dump=30                !TO walltime_hrs の 30 分前を過ぎた最初の coarse step の切れ目で restart を書いて止まる。job の上限は 24 時間 (walltime_hrs=23.5 の先にもう 30 分ある) ので、coarse step 1 回が 50 分近くになるまでは 30 分で足りる (2026-12-11)
+restart_hrs=100.0              ! eff8: 1 時間の試験なので output_restart/ は書かない
+!KS fout_xa=-1
+!KS fout_cb=-1
+!KS fout_sp=-1
+!KS fout_hl=-1
+!KS fout_rhmx=-1
+!KS fout_phmn=-1
+ugvtk=.true.                   ! ugvtk 出力の主スイッチ (takashi で追加; ks では常に on)。fout_* 系は未移植
+idp_ugvtk=-1
+NI_ugvtk=64
+ugvtk_part=.true.               ! SFC marker の形成時の組に、範囲内の粒子と sink のファイル (SFC<idp>.<nstep>.part.vtk) を足す (docs/ugvtk_particles.md)
+ugvtk_part_lrange=12           ! 粒子の範囲 = 最大 level から 12 段目の立方体 (SFC の組全体)
+p3_output_minmass=5d3
+SFC_output_minmass=2d3          ! 形成時の入れ子は形成時の雲の質量がこれ以上 [Msun] の SFC / 印だけ (負なら全部)。SFC_rsize_min_pc=1 では印の M_SFC が半径の下限に張り付いて 1.6e3-2.5e3 Msun なので 2d3 (5d3 では 1 つも出なかった; 2026-12-19)。2026-12-21: SFC_rsize_min_pc を 5 にして 5d3 に上げたが、5 pc でも半径は下限で決まっていた (M5e10 job 365705 の印 1255: 密度の境界は 0.92 pc) ので、同日どちらも元に戻した
+SFC_output_at_given_age=.true.  ! C_eps1: SFC / 印の周りの入れ子を年齢 SFC_tout_Myr で出力
+SFC_tout_Myr=0.1,1.0,5.0,10.0   ! 出力する年齢 [Myr] (最大 20 個; 既定値は 0.1, 1, 3, 5, 10)
+SFC_age_output_minmass=5d4      ! 年齢出力は形成時の雲の質量 (SFC と同じ切り方; 印の mp0) がこれ以上 [Msun] の印だけ
+/
+&INIT_PARAMS
+filetype='grafic'
+initfile(1)='ICS/level_008'
+initfile(2)='ICS/level_009'
+initfile(3)='ICS/level_010'
+initfile(4)='ICS/level_011'
+initfile(5)='ICS/level_012'
+initfile(6)='ICS/level_013'
+omega_b=0.0494                 ! MUSIC 初期条件用 (ngridmax_fire3.nml は ks の omega_b0 既定 0.0493)
+/
+&AMR_PARAMS
+levelmin=8
+levelmax=24
+nlevel_collapse=24             ! = levelmax (levelmax を変えたらこれも変える): cooling による細分化の赤方偏移制限 (flag_utils) を無効にする。既定 3 では level 16 以上が a で封じられる
+nexpand=50*1
+ngridmax=3150000               ! ランクあたり (flat の 7 倍)
+npartmax=32000000              ! ランクあたり。境界粒子 (level 8 だけで 1.67e7) が 1 ランクに集まっても入る大きさ
+/
+&REFINE_PARAMS
+m_refine=16*8                  ! level 8-23 (levelmin から levelmax-1 まで; levelmax を上げたら個数も増やす)
+jeans_refine=6*-1,10*8          ! 初期条件のある level 8-13 は off (Jeans 条件は level 14 のセルから = level 15 以上を作る)
+mass_cut_refine=3.63798d-12    ! MUSIC の出力値 2/N^3
+interpol_var=1
+interpol_type=0
+ivar_refine=11                 ! zoom-in scalar (NVAR=12: 6 metal, 7-10 ions, 11 zoom, 12 ks cooling flag)
+var_cut_refine=0.3
+jeans_refine_nH=1.0            ! Jeans 細分化は nH > 1 /cc だけ (移植 2026-11-27; zoom 領域の外は細分化しない)
+strict_Npart_refine=.true.     ! m_refine は baryon 粒子を個数で数える (移植 2026-11-27)
+Mmin_strict_Npart_refine=1d-30
+!KS f_mass_sph=1d0
+/
+&HYDRO_PARAMS
+gamma=1.666667
+courant_factor=0.8
+slope_type=1
+scheme='muscl'
+riemann='hllc'
+pressure_fix=.true.
+beta_fix=5.0
+pressure_fix_cond=3            ! mode 1 + thermal-fraction gate (移植 2026-11-27)
+pressure_fix_eta=0.05
+/
+&COOLING_PARAMS
+cooling=.true.
+neq_chem=.true.
+metal=.true.
+haardt_madau=.false.           ! UV background なし (ks と同じ)
+z_reion=40
+self_shielding=.true.
+H2coolfunc='Glover'            ! ks の既定 (方針 2 で移植済み)
+H2_fesc=.true.                 ! ks では常時オン
+H2_Hm_cool=.true.              ! ks の no_H2Hm_cool=.false.
+H2_chem_cool=.false.           ! job script で .false. に上書きされている
+!KS met_switch=.false.
+fclump_H2dust=1d0              ! isH2Katz の dust 生成率の clumping (ks と同じ 1)
+/
+&SF_PARAMS
+sf_fg=.true.                   ! patch/ks の星形成 (star_formation_fg): Pop II (SFC) / Pop III、family は ks と同じ番号
+eps_star=1d0                   ! C_eps1: tstar = t_ff
+g_star=1.3333333
+T2_star=0.0d0
+n_star=-1                      ! sf_fg では pop2_njeans>0 のとき未使用 (ks と同じ -1)
+m_star=1d2                     ! sf_fg では Pop II 粒子の質量 [Msun] (ks と同じ)
+sf_log_properties=.true.        ! 星形成と SN のイベントを 1 個ごとに output_XXXXX/stars_XXXXX.outNNNNN (rank ごと) へ書く
+pop2_peak_only=.false.         ! C_eps1
+pop2_njeans=4d0
+Tpop2=1d4
+pop2_model=2                   ! C_eps1: 局所モデル (Jeans 不安定 lambda_J < pop2_njeans dx、T < Tpop2、div v < 0)
+pop2_SFC_marker=.true.         ! C_eps1: SFC 形成条件を満たした所に質量 0 の印
+pop3_model=6
+!KS BH_model=2                 ! ks では &SF_PARAMS にある。takashi では &SINK_PARAMS で読む (移植済み、下で指定)
+Zpop3=1d-5
+dpop3=-1
+mpop3max=100
+mpop3_SNprog=-1d0
+pop3_dist_min_pc=0.1
+pop3_MencMBE_min=1d0           ! 2026-12-20: Pop III は雲の Menc/M_BE >= 1 でだけ作る (docs/pop3_menc_mbe.md)。Pop III 形成前の output からやり直すランで使う
+pop3_wait_ff=0.1d0             ! 落とした候補に印 (family 10) を置き、候補セルの自由落下時間の 0.1 倍のあいだ
+pop3_wait_dist_pc=1d0          ! 印から 1 pc 以内を Pop III の候補にしない (毎 step の判定を避ける)
+!KS pop2_SN_model='fixed'      ! 移植しない: Pop II の SN は takashi の feedbk + FIRE-3 yields (ks でも fire3_yields=.true. では使わない)
+!KS pop2_no_delay_stochastic_SN=.false.
+nonlocal_depletion=.true.
+!KS flg_thin_star_cell=.false. ! 未移植 (ks 本番でもオフ)
+!KS tage_thin_star_cell=-1d1
+pop2_H2depSF=.false.
+!KS pop2_sESN=1d50             ! 移植しない: pop2_SN_model と同じ理由
+!KS pop2_SN_prob=-1d0
+SFC_dist_min_pc=5d0            ! 活動中の印 (SFC_t_life の間) から 5 pc 以内には新しい印を立てない (2026-12-03; 以前は 100 pc。同じ雲の中の数-十数 pc 離れた塊にも立てる)
+SFC_nH_min=1d2
+SFC_f_nH_min=1d-2
+SFC_fate='crop'
+SFC_f_star=-1d0
+SFC_f_star_Zdep=2
+SFC_f_rhocrop=2d0
+SFC_f_rhoSF=3d-2
+SFC_distribution='mass_weight'
+SFC_rsize_min_pc=1d0
+SFC_flg_thin=.false.           ! 値は読むが cooling 側 (collect_active_SFC の遮蔽解除) は未移植
+SFC_t_life=1d1
+nH_postSF=-1d2
+!KS nHmax_preSN=-1             ! 未移植 (ks 本番でも無効 = -1)
+star_by_star=.false.
+sbs_imf_name='Chabrier'
+sbs_Mmin=1d0
+!KS fJeans_cool=-1d0           ! 未移植 (ks 本番でも無効 = -1)
+/
+&FEEDBACK_PARAMS
+eta_sn=0.1
+yield=0.05
+f_w=0
+delayed_cooling=.false.
+! fire3_yields=.true.         ! takashi の feedbk は常に FIRE-3 yields (msp0 方式)
+! spread_feedback=.false.     ! 未移植 (ks 本番でも off)
+! nonlocal_SN=.false.         ! 未移植 (ks 本番でも off)
+pop3_ESN=3d52                  ! pop3_model 1/2 の Pop III SN エネルギー [erg]
+SN_reservoir=.true.            ! SN 熱を冷却半径の球に体積比例で分配し refine 前に反映 (sn_energy_reservoir)
+Ncell_SN_max=16.0d0
+SN_dT_max=1d8                   !TO [K] SN の球でいちばん熱くなるセルの温度上昇の上限: 超えるとき Ncell_SN_max の先まで半径を広げる (0: 無効; 2026-12-07)
+Ncell_SN_dT=64d0                !TO その限度: r <= Ncell_SN_dT x ホストの dx (既定 64)
+E_wind_batch=1d48              ! 若い星の星風エネルギーを 1e48 erg ごとにまとめ、半径 Ncell_wind (既定 4) × dx の球へ入れる (docs/wind_batch.md; SN_reservoir が必要)
+SN_ejecta_sphere=.true.        ! Pop III SN の噴出物 (質量・金属・運動量) を星のセルではなく SN 熱と同じ球へ入れる (docs/sn_ejecta_sphere.md; 2026-12-12)
+wind_ejecta_sphere=.true.      ! 星風パケットを出す星の星風の質量と金属をパケットと同じ球へ入れる (同じメモ; E_wind_batch > 0 が必要)
+wind_momentum=.true.           ! 星風パケットは熱の代わりに運動量 (球の中で外向き) を運ぶ (docs/wind_batch.md; 2026-12-21)
+fcool_stop=8d0                 ! 冷却停止タイマー (NVAR の最後の passive scalar = ivar_coolstop; NPSCAL=3)
+! sink_mass_min_pop3BH / sink_mass_min_pop2BH / smbh / bhpop3 は takashi では &SINK_PARAMS (下)
+!KS halo_ref_level=13
+!KS addrho_min=10
+!KS nprof=100
+!KS rfraction=0.01
+!KS cind=5
+!KS prt_cell=.false.
+!KS flg_voffset_ini=.false.
+!KS sgagn_seed='no'
+!KS f_rho_add=-2d0
+/
+&SINK_PARAMS
+create_sinks=.true.
+accretion_scheme='bondi'
+eddington_limit=.false.
+nsinkmax=5000
+acc_sink_boost=1.0
+ir_cloud=4
+mass_sink_direct_force=3d2
+smbh=.true.
+bhpop3=.true.                  ! Pop III 残骸 (FAM_BH) からの BH sink (sink_particle_fg.f90)
+BH_model=2                     ! SR20 降着 + RIAF/標準/slim の光度 (BHL にフォールバック)
+sink_mass_min_pop3BH=1d1       ! [Msun]
+sink_mass_min_pop2BH=-1d1      ! 負: Pop II 残骸 (FAM_DEAD) は sink にしない
+no_sinkcloud_refine=.true.     ! sink の cloud 粒子は m_refine に数えない (takashi では &SINK_PARAMS)
+/
+&CLUMPFIND_PARAMS
+ivar_clump=0
+density_threshold=200
+saddle_threshold=100
+mass_threshold=10.
+/
+&RT_PARAMS
+isHe=.true.
+isH2=.true.
+X=7.6d-1
+Y=2.4d-1
+rt_output_coolstats=.true.
+rt_flux_scheme='glf'
+rt_smooth=.true.
+rt_courant_factor=0.8
+rt_c_fraction=0.01            !TO ks は level ごと (VSLA、30*0.01); takashi はスカラー。値は同じ
+rt_otsa=.true.
+rt_is_init_xion=.false.        ! ks の既定: grafic 読み込みの既定値 (Peebles の残留電離 1.2e-5 sqrt(Om)/(h Ob)) を平衡電離度で上書きしない
+rt_star=.true.
+rt_esc_frac=1.0d0
+sed_dir='SED'
+sedprops_update=1
+rt_nsubcycle=10
+uv_file=''                     ! haardt_madau=.false. なので未使用 (ks は spec_LW ファイルを指すが同じく未使用)
+cloudy_metal_cooling=.true.    ! 方針 1: takashi の cloudy テーブル (ks の cloudy_metal_HM12_z.bin ではない)
+cloudy_metal_file='cloudy/cloudy_excess_metal_cooling.bin'
+attn_after_chem=.true.         ! eff8: 比較対象の 16 ノードのログ (stdout1, job 368859 まで) と同じ設定
+isH2Katz=.true.                ! ks の H2 化学 (H- 経路の生成、GA08 の衝突解離、15.2 eV、Baczynski の断面積; 移植済み)
+relax_x_by_ne=.true.           ! ks の xHI 10% 則の MIN 形 (修正 F) に相当; こちらは H/He の全種に適用
+rt_Fp_floor=1d-3               ! 2026-12-10: 流束の subcycle 判定の下限 (c*N に対する比; 0 で従来どおり)。ほぼ等方な放射場での無駄な反復を止める (docs/rt_fp_floor.md)
+! LW 群の自己遮蔽 (方針 3 で移植済み; ks の isH2Katz + LW_ss_wgh + LW_abs_thin + LW_abs_atom + LW_ss_from_incident_surface_yH2 に対応)
+LWgroup=2                      ! LW 群 (11.2-13.6 eV)
+LW_ss_model='WGH19'            ! ks の LW_ss_wgh=.true.
+LW_ss_dust=.true.              ! ks では常時
+LW_abs_thin=.true.
+LW_abs_atom=.true.
+LW_ss_from_incident_surface_yH2=.true.
+!KS SS_LVG=.false.             ! 柱密度の長さは常にセル幅 (LVG は未移植)
+!KS isFUVbin=.true.            ! FUV 5.6-11.2 eV の群 (ここでは群の定義で表現; 群 1)
+iPEH_group=1                   ! 光電加熱 (ks の PEH=.true.); こちらは Bakes & Tielens の効率、吸収を放射場から除く、(1-xHII) で dust なし
+PEH_all_FUV=.true.             ! G0 は group_egy が 5.4-13.6 eV に入る全群の和 (添字は決め打ちしない; この 5 群構成では群 1 と群 2)
+!KS T_sputter=1d6              ! こちらは (1-xHII) の因子が代替
+sec_ion=.false.                ! 2 次電離 (Ricotti+2002 のフィット; 移植済み、全群に適用)。ks 本番でもオフ
+!KS isXray=.false.
+!KS Xgroup=6
+!KS p3_noFUV=.false.
+!KS p3_noEUV=.false.
+!KS p2_noFUV=.false.
+!KS p2_noEUV=.false.
+/
+&RT_GROUPS
+! 5 群をエネルギーの低い順に並べる (2026-11-27; ks は LW, HI, HeI, HeII, FUV の順):
+! 1 FUV 5.6-11.2, 2 LW 11.2-13.6, 3 HI 13.6-24.59, 4 HeI 24.59-54.42, 5 HeII 54.42-200 eV
+groupL0       = 5.60, 11.20, 13.60, 24.59, 54.42
+groupL1       = 11.20, 13.60, 24.59, 54.42, 200.00
+group_egy     = 8.4, 12.44, 18.85, 35.079, 65.666
+spec2group    = 2,3,4,5              ! H2, HI, HeI, HeII の再結合光子が入る群
+group_on      = 1, 1, 1, 1, 1
+! 断面積は xd_rt.nml の同じ帯の値 (LW 群の H2 光解離 2.1e-19 を含む); sedprops_update=1 で SED から更新される
+group_csn(1,:) = 0.0, 0.0, 0.0, 0.0
+group_csn(2,:) = 2.1d-19, 0.0, 0.0, 0.0
+group_csn(3,:) = 5.0d-18, 3.007d-18, 0.0, 0.0
+group_csn(4,:) = 2.9d-18, 5.687d-19, 4.478d-18, 0.0
+group_csn(5,:) = 4.1d-19, 7.889d-20, 1.197d-18, 1.055d-18
+group_cse(1,:) = 0.0, 0.0, 0.0, 0.0
+group_cse(2,:) = 2.1d-19, 0.0, 0.0, 0.0
+group_cse(3,:) = 5.3d-18, 2.781d-18, 0.0, 0.0
+group_cse(4,:) = 2.8d-18, 5.042d-19, 4.130d-18, 0.0
+group_cse(5,:) = 4.1d-19, 7.456d-20, 1.142d-18, 1.001d-18
+/
+
