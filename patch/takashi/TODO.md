@@ -1191,7 +1191,10 @@ grid 数だけでは CG/MG のどちらが速いか決まらない (CG の反復
 
 - `test_flag` の修正 (子の refine を所有者から配る) は ks と同じく常時有効にした (2026-11-13; 単一分割でも
   境界例で孤児 grid を作るバグなので)。既定テストは bit 一致。本番では境界例で buffer oct が少し増える方向。
-- Mera.jl の two-tier 出力 (`hilbert2t`) と QUADHILBERT 対応は後回し (merge_ks.md 末尾)。
+- Mera.jl の two-tier 出力 (`hilbert2t`) と QUADHILBERT 対応は改造版 `~/src/Mera_twotier` で実装した (2026-12-25;
+  merge_ks.md「Mera.jl の two-tier / QUADHILBERT 対応」)。本番 `music_M5e10_in_M1e12/output_00022` を 256 → 128 ランクに
+  書き直し、元と完全一致。残り: SN reservoir の 0 でない値の運搬の確認、本番サイズでの再開の確認、
+  改造版の置き場所 (git 管理なし、上流には出していない)。
 - 星形成は移植済み (2026-11-13, `sf_fg`, `star_formation_fg.f90`; merge_ks.md「星形成の移植」)。残り:
   - ugvtk 出力は移植済み (2026-11-14; merge_ks.md「ugvtk 出力の移植」、主スイッチ `ugvtk`)。未移植: `fout_*` 系の付録出力。
     ks と同じ要確認点: `output_around_SFC_at_given_age` 経由の uold 往復変換 (丸め差)、`set_ufront(lev,3)` の無条件上書き。
@@ -1327,7 +1330,8 @@ SN の泡の中の粗い level (例: level 14、7e8 K) が律速のとき、`nsu
   mpirun -np 512 ramses3d run.nml   # nrestart=51, ngridmax/npartmax は r の ngridmax_needed/npart_max 以上に
   ```
   注意: `stars_*.out` (SN ログ) はランク別ファイルなのでコピーされない (警告が出るだけで実害なし)。
-  乱数列はランク数で変わるので星形成・SN は統計的な同等まで。QUADHILBERT ビルドは非対応。
+  乱数列はランク数で変わるので星形成・SN は統計的な同等まで。登録版は QUADHILBERT ビルドと two-tier 出力に非対応で、
+  それらは改造版 `~/src/Mera_twotier` を使う (2026-12-25、merge_ks.md)。
   `part_file_descriptor.txt` で `mp0` と `msp0` が両方 `initial_stellar_mass` だったのを
   `stellar_population_mass` に改名した (`output_part.f90`、バイナリは不変)。名前で読むツール向け。
 - 未追跡ファイルは 2026-11-15 に整理した: `*~`、findent 整形前の `backup_*` (git 履歴と空白以外同一)、

@@ -119,8 +119,8 @@ ks の `jobfiles/xd/smbh/ngridmax_intel.sh` (ベース `namelist/test_problem/sm
 | 位置→ランク | `sink_particle` (2), `rt_spectra` (BH 光子), `amr_step` (dbg), `my_utils` → `cmp_cpumap_pos/_lev` | ks 物理の側。takashi では `init_part`/`to_dice/init_part` (粒子初期配置) と `init_amr` が `cmp_cpumap` を呼ぶが、粒子配置は粗い層のままでよい (ks も同じ) |
 
 注意点:
-- 出力形式が変わる (`hilbert2t` + 末尾レコード)。Mera の `repartition`/読み込みは非対応なので、two-tier の output からは
-  ランク数変更ができない (ks は単一分割の restart を別に保持)。既定 `.false.` では出力は不変。
+- 出力形式が変わる (`hilbert2t` + 末尾レコード)。登録版の Mera (1.10.1) の `repartition`/読み込みは非対応。two-tier の output の
+  ランク数変更は改造版 (`~/src/Mera_twotier`、下の節) でできる。既定 `.false.` では出力は不変。
 - `test_flag` の修正は ks では常時有効 (16 ランクの試験では bit 一致、本番では境界例で buffer oct が増える方向)。
   takashi でも常時有効にした (2026-11-13): 単一分割でも踏める孤児 grid のバグなので two-tier 専用にしない。
   既定テスト (dice_rt_amr heavy/LIGHT、dice_amr) は常時有効でも変更前バイナリと bit 一致。
@@ -128,12 +128,44 @@ ks の `jobfiles/xd/smbh/ngridmax_intel.sh` (ベース `namelist/test_problem/sm
 - takashi の DICE 本番 (levelmin 6 / levelmax 15) は ks の zoom (levelmin 7 / levelmax 21、grid の 97% が粗い level) と
   構造が違い、balance 後の grids-work max/avg は 1.10 (TODO 2d-3)。効くかどうかは別問題。
 
-### Mera.jl の two-tier / QUADHILBERT 対応 (後回し、2026-11-12 の判断)
+### Mera.jl の two-tier / QUADHILBERT 対応 (2026-12-25、改造版 `~/src/Mera_twotier`)
 
-- two-tier 出力の読み書き: 読み側は実質そのまま (ordering は "bisection" かどうかしか見ない、所有者はファイルから、末尾レコードは警告のみ)。
-  書き側は `'hilbert2t'` を `'hilbert'` に戻して単一分割で書くだけ (RAMSES が restart 後の最初の balance で 2 層に組み直す)。
-- QUADHILBERT (ks 本番は全部): `bound_key` が 16 バイトで今は error。levelmax 21 では key ~2^63 で Float64 の仮数 53 bit を超えるので、
-  key と区切りを `UInt128` で計算し、ファイルとは IEEE binary128 ↔ UInt128 の変換 (`hilbert.jl`, `decomposition.jl`, `amr_file.jl`)。
+2026-11-12 に後回しにしたもの。並列化効率の試験 (`music_M5e10_in_M1e12` の `output_00022` を 256 → 128 ランク) のために実装した。
+
+- **場所**: `~/src/Mera_twotier` (登録版 1.10.1 のコピーに変更を加えたもの。git 管理なし、上流には出していない)。
+  環境は `~/local/julia_envs/mera_twotier` (`Pkg.develop(path=...)`)。登録版と `~/local/julia_envs/mera` はそのまま。
+- **使い方** (API は登録版と同じ):
+  ```
+  unset LD_LIBRARY_PATH; export JULIA_DEPOT_PATH=~/.julia_1.13
+  ~/local/julia-1.13.3/bin/julia -t 12 --project=~/local/julia_envs/mera_twotier -e 'using Mera;
+    r=repartition(22, "/path/run", 128; outpath="/path/run_128", overwrite=true); println(r);
+    println(compareramses(22, "/path/run", "/path/run_128"))'
+  ```
+  再開側の namelist は `restart_remap=.true.` (最初の step で load balance を強制し、two-tier を組み直す)、
+  `ngridmax`/`npartmax` は報告の `ngridmax_needed`/`npart_max` 以上。
+- **変更点** (`src/functions/ramses_writer/`):
+  - QUADHILBERT: key と区切りを `UInt128` で正確に計算する (`hilbert.jl`, `decomposition.jl`, `local_tree.jl`)。ファイルとは
+    IEEE binary128 ↔ 整数の変換 (`quad_bits`/`quad_value`)。key のバイト数は `bound_key` レコードの長さから判定 (`amr_file.jl`)。
+    倍精度 key の output は従来どおり `Float64`。
+  - two-tier: `hilbert2t` を読み、単一分割の `hilbert` で書く (末尾レコードは書かない)。RAMSES は plain `hilbert` を
+    受け付け (`bound_key_f=bound_key`、`two_tier_ls=nlevelmax`)、balance で 2 層に戻す。
+  - hydro ファイル末尾の SN reservoir チェックポイント (`sn_energy_reservoir.f90 write_sn_reservoir`、version 1〜3) を
+    新しいランクの grid の並びに合わせて書き直す (`cell_files.jl` の `open_sn_trailer`/`append_sn_trailer`)。
+    登録版は末尾レコードのある hydro ファイルで止まる。
+  - `sink_NNNNN.out*` (全ランクが同じ内容) を新しいランク数ぶん複写する (`repartition.jl`)。
+- **確認**:
+  - 8 ランク two-tier QUADHILBERT → 4 ランク、12 ランクの zoom (33.6 万 grid、levelmax 16) → 6 ランク: octree、
+    hydro/grav/rt、粒子が完全一致。後者は `SN_reservoir` 入りの output でも一致し、6 ランクで再開して 12 ランクの対照と
+    econs・エネルギー・Poisson 残差が同じ (`Two-tier balance` も成立)。
+  - 本番 `output_00022` (256 → 128 ランク、174 GB → 147 GB、12 スレッドで 35 分。`compareramses` は別に約 30 分):
+    grid 3941 万、粒子 1 億 9673 万、sink 64 が完全一致。区切りの key は 72〜76 bit (53 bit を超える key を実際に通った)。
+- **未確認・制限**:
+  - SN reservoir の 0 でない値の運搬 (試験ランも本番 `output_00022` も中身が全部 0 だった)。
+  - 本番サイズでの RAMSES の再開 (128 ランクの試験ジョブ `jobfiles/xd/ks/eff8_M5e10.sh` で初めて分かる)。
+  - `stars_NNNNN.out*` (星のログ) は運ばない。番号付き output からの再開ではどのみち作り直される (`sf_log.f90`)。
+  - two-tier の分割をそのまま保つ書き出し (ランク数を変えない書き直し) はエラーにしてある。`bisection` の QUADHILBERT は未試験。
+  - `info_twotier_NNNNN.txt` は古い分割のまま複写される (RAMSES は読まない)。
+  - 乱数は RAMSES が再開時に振り直すので、星形成・SN は統計的な同等まで。
 - yt (4.3.1) は two-tier 出力をそのまま読める (ordering レコードは読み捨て、末尾レコードは読まない、info の DOMAIN 表は hull で上位集合)。
 
 ## LW 群自己遮蔽の移植 (2026-11-12、方針 3)
