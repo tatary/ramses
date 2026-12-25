@@ -239,7 +239,7 @@ rt_nsubcycle=10
 uv_file=''                     ! haardt_madau=.false. なので未使用 (ks は spec_LW ファイルを指すが同じく未使用)
 cloudy_metal_cooling=.true.    ! 方針 1: takashi の cloudy テーブル (ks の cloudy_metal_HM12_z.bin ではない)
 cloudy_metal_file='cloudy/cloudy_excess_metal_cooling.bin'
-attn_after_chem=.true.
+attn_after_chem=.false.
 isH2Katz=.true.                ! ks の H2 化学 (H- 経路の生成、GA08 の衝突解離、15.2 eV、Baczynski の断面積; 移植済み)
 relax_x_by_ne=.true.           ! ks の xHI 10% 則の MIN 形 (修正 F) に相当; こちらは H/He の全種に適用
 rt_Fp_floor=1d-3               ! 2026-12-10: 流束の subcycle 判定の下限 (c*N に対する比; 0 で従来どおり)。ほぼ等方な放射場での無駄な反復を止める (docs/rt_fp_floor.md)
