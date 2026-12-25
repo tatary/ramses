@@ -787,7 +787,9 @@ CONTAINS
             if(LW_abs_atom) phAbs(LWgroup) = phAbs(LWgroup) + nN(ixHII)*5.23d-25*rt_c_cgs
           endif
           ! IR, optical and UV depletion by dust absorption: ----------------
-          if(rt_isIR) & !IR scattering/abs on dust (abs after T update)
+          ! TO MODIFIED 2026-12-25: rt_isIR_alt in the default mode too (it existed only in the attn_after_chem
+          ! branch, so that with attn_after_chem=.false. dust absorbed all groups and nothing went to IR)
+          if(rt_isIR .or. rt_isIR_alt) & !IR scattering/abs on dust (abs after T update)
             phSc(iIR)  = phSc(iIR) + dustSc(iIR)
           do igroup=1,nGroups        ! Deplete photons, since they go into IR
             if( .not. (rt_isIR .and. igroup.eq.iIR) ) &  ! IR done elsewhere
@@ -830,6 +832,19 @@ CONTAINS
             endif
           endif
 
+          ! rt_isIR_alt: dust-absorbed UV / optical energy + dust re-emission of the absorbed IR, from the
+          ! photon densities after the implicit update below (same expression); see the attn_after_chem branch
+          dNp_IRadd = 0d0
+          if(rt_isIR_alt) then
+            do igroup=1,nGroups
+              dNp_IRadd = dNp_IRadd + dustAbs(igroup) * ddt(icell)               &
+                * MAX(smallNp,                                                   &
+                (ddt(icell)*(recRad(igroup)+dNpdt(igroup,icell))                 &
+                +dNp(igroup))                                                    &
+                / (1d0+ddt(icell)*phAbs(igroup))) * group_egy_ratio(igroup)
+            end do
+          endif
+
           dmom(1:nDim)=0d0
           do igroup=1,nGroups  ! ------------------- Do the update of N and F
             dNp(igroup)= MAX(smallNp,                                      &
@@ -842,8 +857,13 @@ CONTAINS
             if(groupL0(igroup) .ge. 13.6d0) Np_fl = Np_MIN + rt_Np_floor*nH(icell)
             dUU = ABS(dNp(igroup)-Np(igroup,icell))                        &
               /(Np(igroup,icell)+Np_fl) * one_over_Np_FRAC
-            if(.not. (dUU .le. 1d0)) then
-              code=1 ;   RETURN                        ! ddt(icell) too big
+            if(igroup .eq. iIR .and. rt_isIR_alt)                               &
+              dUU = ABS(dNp(igroup)+dNp_IRadd-Np(igroup,icell))                 &
+              /(Np(igroup,icell)+Np_fl) * one_over_Np_FRAC
+            if(.not.rt_skip_convergence) then   ! TO MODIFIED 2026-12-25: rt_skip_convergence here too
+              if(.not. (dUU .le. 1d0)) then
+                code=1 ;   RETURN                        ! ddt(icell) too big
+              endif
             endif
             fracMax=MAX(fracMax,dUU)      ! To check if ddt can be increased
 
@@ -858,8 +878,10 @@ CONTAINS
               ! TO MODIFIED 2026-12-10: + rt_Fp_floor*c*Np (0 by default; rt_parameters.f90)
               dUU = ABS(dFp(idim,igroup)-Fp(idim,igroup,icell))           &
                 / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell))) * one_over_Fp_FRAC
-              if(.not. (dUU .le. 1d0)) then
-                code=2 ;   RETURN                     ! ddt(icell) too big
+              if(.not.rt_skip_convergence) then
+                if(.not. (dUU .le. 1d0)) then
+                  code=2 ;   RETURN                     ! ddt(icell) too big
+                endif
               endif
               fracMax=MAX(fracMax,dUU)   ! To check if ddt can be increased
             end do
@@ -889,12 +911,14 @@ CONTAINS
           dp_gas = dp_gas + dmom * rt_pressBoost        ! update gas momentum
 
           ! Add absorbed UV/optical energy to IR:----------------------------
+          ! TO MODIFIED 2026-12-25: dNp(iIR) as upstream (was dNp_save(iIR), which is not used in this mode)
           if(rt_isIR) then
             do igroup=iIR+1,nGroups
-              dNp_save(iIR) = dNp_save(iIR) + dustAbs(igroup) * ddt(icell)          &
+              dNp(iIR) = dNp(iIR) + dustAbs(igroup) * ddt(icell)          &
                 * dNp(igroup) * group_egy_ratio(igroup)
             end do
           endif
+          if(rt_isIR_alt) dNp(iIR) = dNp(iIR) + dNp_IRadd
           ! -----------------------------------------------------------------
         endif
       endif !if(rt)
