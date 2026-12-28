@@ -182,6 +182,7 @@ module amr_parameters
   real(dp)::rbubble=0                ! Supernovae superbubble radius in pc
   real(dp)::f_w    =0                ! Supernovae mass loading factor
   real(dp)::f_esn  =1                ! Supernovae energy in units of 1d51 erg
+  real(dp)::f_ewind=1                ! Factor on the energy and momentum of the stellar winds (0: mass and metals only; 2026-12-28)
   real(dp)::f_esn_loop=0.01d0        ! Supernovae loop magnetic energy fraction (SOLVERmhd only)
   integer ::ndebris=1                ! Supernovae debris particle number
   real(dp)::mass_gmc=-1              ! Stochastic exploding GMC mass

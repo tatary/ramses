@@ -34,6 +34,7 @@ module sn_energy_reservoir
   ! merge_ks: diagnostics, released energy [erg] and cells since the last report (rank local)
   real(dp) :: released_erg=0.0_dp
   real(dp) :: released_ej(2)=0.0_dp ! SN_ejecta_sphere: released ejecta and metal mass [code units]
+  real(dp) :: capped_kick=0.0_dp ! wind_momentum: part of the packet momentum removed by the velocity cap (kick_vmax) [code units]
   real(dp) :: deposited_kick=0.0_dp ! wind_momentum: radial momentum put into the reservoir, sum of |dp| per packet and cell [code units]
   integer :: released_cells=0
 contains
@@ -57,7 +58,7 @@ contains
   ! TO MODIFIED: All ranks supply the same event list/decisions and energies in ERG.
   ! Volume weighting gives selected cells the same energy-density increment. Only owners
   ! write the reservoir; no reverse ghost accumulation is needed.
-  subroutine deposit_sn_reservoir(positions, energies, choices, coolstop, ejecta, kick)
+  subroutine deposit_sn_reservoir(positions, energies, choices, coolstop, ejecta, kick, kick_vmax)
     real(dp), intent(in) :: positions(:,:), energies(:)
     type(sn_radius_choice), intent(in) :: choices(:)
     logical, intent(in), optional :: coolstop ! .false.: no cooling-stop request on the host (wind packets)
@@ -67,8 +68,14 @@ contains
     ! wind_momentum: radial momentum of each event [code units]; a cell of the sphere at distance r gets the momentum
     ! density kick/V_sphere * r/(0.75 R), pointing from the event to the cell centre. Nothing in a single cell.
     real(dp), intent(in), optional :: kick(:)
+    ! 2026-12-28: largest velocity [code units] a packet may give to a cell (the wind speed 2E/p of the packet). The
+    ! momentum density is the same in every cell at a given distance, so the velocity kick is dp/rho: a nearly empty
+    ! cell (wind-blown cavity) would be accelerated far beyond the wind speed and shock-heated to ~1e9 K (hu_lv15_nofb
+    ! rerun). The momentum density of a cell is limited to (rho of the cell + wind mass density) * kick_vmax; the rest
+    ! of the packet momentum of that cell is dropped (capped_kick in the log).
+    real(dp), intent(in), optional :: kick_vmax(:)
     logical :: set_coolstop
-    real(dp) :: weight, rnorm
+    real(dp) :: weight, rnorm, dpcell, dpcap, fcap
     real(dp) :: origin(ndim), extent(ndim), scale, dx, width, volume
     real(dp) :: offset(ndim), lower(ndim), center(ndim), point(ndim), distance(ndim)
     integer :: lev, ind, idim, ig, cell, event
@@ -86,6 +93,10 @@ contains
       if(size(kick)/=size(energies))call fail('kick array extent mismatch')
       if(.not.all(ieee_is_finite(kick)).or.any(kick<0.0_dp))call fail('invalid wind momentum')
       if(any(kick>0.0_dp))pending_possible=.true.
+      if(present(kick_vmax))then
+        if(size(kick_vmax)/=size(kick))call fail('kick_vmax array extent mismatch')
+        if(.not.all(ieee_is_finite(kick_vmax)).or.any(kick_vmax<0.0_dp))call fail('invalid wind velocity cap')
+      endif
     endif
     if(present(ejecta))then
       if(.not.allocated(sn_pending_ej))call fail('ejecta given without SN_ejecta_sphere or wind_ejecta_sphere')
@@ -148,9 +159,18 @@ contains
                 ! the cells (see deposited_kick in the log).
                 rnorm=norm2(distance)
                 if(rnorm>0.0_dp.and.choices(event)%radius>0.0_dp)then
+                  dpcell=kick(event)*weight*rnorm/(0.75_dp*choices(event)%radius) ! momentum density of this cell
+                  fcap=1.0_dp
+                  if(present(kick_vmax).and.dpcell>0.0_dp)then
+                    dpcap=uold(cell,1)
+                    if(present(ejecta))dpcap=dpcap+ejecta(1,event)*weight
+                    dpcap=dpcap*kick_vmax(event)
+                    if(dpcell>dpcap)fcap=dpcap/dpcell
+                  endif
                   sn_pending_ej(cell,nej+1:nej+ndim)=sn_pending_ej(cell,nej+1:nej+ndim) &
-                    +kick(event)*weight*distance/(0.75_dp*choices(event)%radius)
-                  deposited_kick=deposited_kick+kick(event)*weight*volume*rnorm/(0.75_dp*choices(event)%radius) ! diagnostics: sum of |dp| over the cells
+                    +fcap*kick(event)*weight*distance/(0.75_dp*choices(event)%radius)
+                  deposited_kick=deposited_kick+fcap*dpcell*volume ! diagnostics: sum of |dp| over the cells
+                  capped_kick=capped_kick+(1.0_dp-fcap)*dpcell*volume
                 endif
               endif
             endif
@@ -246,19 +266,20 @@ contains
   ! merge_ks: one line per coarse step on rank 1 (energy released into the gas since the last report)
   subroutine report_sn_reservoir
     use mpi_mod
-    real(dp) :: buf(5), tot(5)
+    real(dp) :: buf(6), tot(6)
     real(dp) :: sl, st, sd, sv, snh, st2
     integer :: info
-    buf(1)=released_erg; buf(2)=real(released_cells,dp); buf(3:4)=released_ej; buf(5)=deposited_kick
+    buf(1)=released_erg; buf(2)=real(released_cells,dp); buf(3:4)=released_ej; buf(5)=deposited_kick; buf(6)=capped_kick
     tot=buf
 #ifndef WITHOUTMPI
-    call MPI_ALLREDUCE(buf,tot,5,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+    call MPI_ALLREDUCE(buf,tot,6,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
 #endif
     if(myid==1.and.tot(5)>0.0_dp)then ! wind_momentum
       call units(sl,st,sd,sv,snh,st2)
       write(*,'(A,1PE16.8,A)')' SN reservoir: wind momentum deposited ',tot(5)*sd*sl**3*sv/1.989e33_dp/1e5_dp,' Msun km/s (sum of |dp| of the packets) since the last report'
+      if(tot(6)>0.0_dp)write(*,'(A,1PE16.8,A)')' SN reservoir: wind momentum removed by the velocity cap ',tot(6)*sd*sl**3*sv/1.989e33_dp/1e5_dp,' Msun km/s since the last report'
     endif
-    deposited_kick=0.0_dp
+    deposited_kick=0.0_dp; capped_kick=0.0_dp
     if(myid==1.and.tot(3)>0.0_dp)then
       call units(sl,st,sd,sv,snh,st2)
       write(*,'(A,1P2E16.8,A)')' SN reservoir: released ejecta ',tot(3:4)*sd*sl**3/1.989e33_dp,' Msun (mass, metals) this coarse step'

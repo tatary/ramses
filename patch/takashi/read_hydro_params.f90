@@ -91,7 +91,7 @@ subroutine read_hydro_params(nml_ok)
 
   ! Feedback parameters
   namelist/feedback_params/eta_sn,eta_ssn,yield,rbubble,f_ek,ndebris &
-  & ,f_w,f_esn,mass_gmc,kappa_IR,delayed_cooling,momentum_feedback &
+  & ,f_w,f_esn,f_ewind,mass_gmc,kappa_IR,delayed_cooling,momentum_feedback &
   & ,ir_feedback,ir_eff,t_diss,t_sne,mass_star_max,mass_sne_min &
   & ,f_esn_loop &
   & ,pop3_ESN,SN_reservoir,SN_radius_search,Ncell_SN_max,fcool_stop &  ! FG feedback (merge_ks)
@@ -617,6 +617,10 @@ subroutine read_hydro_params(nml_ok)
 #endif
   else if(E_wind_batch<0d0)then
     if(myid==1)write(*,*)'E_wind_batch must not be negative'
+    nml_ok=.false.
+  endif
+  if(f_ewind<0d0)then
+    if(myid==1)write(*,*)'f_ewind must not be negative'
     nml_ok=.false.
   endif
   if(T_wind_ejecta<0d0)then

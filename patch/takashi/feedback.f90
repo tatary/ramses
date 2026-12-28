@@ -176,7 +176,7 @@ subroutine thermal_feedback(ilevel)
   real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,sn_scale_ene
   integer::nSN_tot,iSN,ioff,info
   integer,dimension(1:ncpu)::nSN_list
-  real(dp),allocatable::pos_glob(:,:),ESN_glob(:),ej_glob(:,:),p_glob(:),E0_glob(:)
+  real(dp),allocatable::pos_glob(:,:),ESN_glob(:),ej_glob(:,:),p_glob(:),E0_glob(:),vw_glob(:)
   integer,allocatable::idp_glob(:)
 #ifdef RT
   type(sn_radius_choice),allocatable::choices(:)
@@ -406,15 +406,19 @@ subroutine thermal_feedback(ilevel)
            ! wind_momentum: the packets carry momentum (a radial kick in the sphere) and no thermal energy; with
            ! wind_ejecta_sphere the wind mass and metals go to the same cells as before
            allocate(E0_glob(nSN_tot)); E0_glob=0d0
+           ! 2026-12-28: no cell is accelerated beyond the wind speed of the packet, v_w = 2E/p (E and p are both scaled
+           ! by msp0, so the ratio is the speed of the real wind, ~1e3 km/s)
+           allocate(vw_glob(nSN_tot)); vw_glob=0d0
+           where(p_glob>0d0)vw_glob=2d0*ESN_glob/p_glob
            if(wind_ejecta_sphere)then
               ! T_wind_ejecta: the wind mass carries the thermal energy of ionized gas (mu = 0.6) at that temperature
               ! (P/rho = T/mu/scale_T2 in code units), so that it does not arrive cold in an evacuated sphere
               ej_glob(6,:)=ej_glob(6,:)+ej_glob(1,:)*T_wind_ejecta/0.6d0/scale_T2/(gamma-1d0)
               ej_glob(6,:)=ej_glob(6,:)*sn_scale_ene
-              call deposit_sn_reservoir(pos_glob,E0_glob,choices,coolstop=.false.,ejecta=ej_glob,kick=p_glob)
+              call deposit_sn_reservoir(pos_glob,E0_glob,choices,coolstop=.false.,ejecta=ej_glob,kick=p_glob,kick_vmax=vw_glob)
               deallocate(ej_glob)
            else
-              call deposit_sn_reservoir(pos_glob,E0_glob,choices,coolstop=.false.,kick=p_glob)
+              call deposit_sn_reservoir(pos_glob,E0_glob,choices,coolstop=.false.,kick=p_glob,kick_vmax=vw_glob)
            endif
            if(myid==1)then
               do iSN=1,nSN_tot
@@ -424,7 +428,7 @@ subroutine thermal_feedback(ilevel)
                       & choices(iSN)%radius*scale_l/3.0857d18,choices(iSN)%stats%mass*scale_d*scale_l**3/1.989d33
               end do
            endif
-           deallocate(E0_glob,p_glob)
+           deallocate(E0_glob,p_glob,vw_glob)
         else if(wind_ejecta_sphere)then
            ! wind_ejecta_sphere: the wind mass and metals of the packet go to the same cells with the same weights
            ej_glob(6,:)=ej_glob(6,:)*sn_scale_ene
@@ -822,7 +826,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
          ! lose its wind mass step by step; the mass and metals leave with the packets (below)
          wb_star = .false.
 #ifdef STELLAR_POPULATION_MASS
-         if (wind_ejecta_sphere .and. E_wind_batch > 0d0) then
+         if (wind_ejecta_sphere .and. E_wind_batch > 0d0 .and. f_ewind > 0d0) then ! f_ewind=0: no packets, the mass leaves step by step
             wb_star = msp0(ind_part(j)) > 0d0 .and. &
                & max((current_time-birth_time-dteff(j))*tsec/Gyr2sec, 0d0) < agemax
          endif
@@ -840,7 +844,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
          endif
 
          ! Thermal energy
-         dE_winds = 0.5 * Mej_winds * v_ej**2
+         dE_winds = f_ewind * 0.5 * Mej_winds * v_ej**2   ! f_ewind (2026-12-28): factor on the wind energy and momentum (0: winds return mass and metals only)
 #ifdef STELLAR_POPULATION_MASS
          if (t_age_Gyr .le. agemax) then
             dE_winds = dE_winds*msp0(ind_part(j))/mp0(ind_part(j))
@@ -848,14 +852,14 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
          ! Batched winds: the scaled wind energy does not go into the host cell. A packet is recorded for every
          ! multiple of E_wind_batch that the cumulative energy msp0 * W(age, Z) crosses during this step, and
          ! the remainder when the particle reaches agemax (module wind_batch).
-         if (E_wind_batch > 0d0) then
+         if (E_wind_batch > 0d0 .and. f_ewind > 0d0) then
             if (t_age_Gyr .le. agemax) dE_winds = 0d0
             a1_w = (current_time-birth_time)*tsec/Gyr2sec
             a0_w = max(a1_w-dteff(j)*tsec/Gyr2sec, 0d0)
             if (a0_w < agemax .and. msp0(ind_part(j)) > 0d0) then
                e_thr_w = E_wind_batch/(scale_mcgs*scale_v**2)
-               ec0_w = msp0(ind_part(j))*wind_cum_energy(a0_w, metallicities(1)/solar_abundances(1))*(1d5/scale_v)**2
-               ec1_w = msp0(ind_part(j))*wind_cum_energy(a1_w, metallicities(1)/solar_abundances(1))*(1d5/scale_v)**2
+               ec0_w = f_ewind*msp0(ind_part(j))*wind_cum_energy(a0_w, metallicities(1)/solar_abundances(1))*(1d5/scale_v)**2
+               ec1_w = f_ewind*msp0(ind_part(j))*wind_cum_energy(a1_w, metallicities(1)/solar_abundances(1))*(1d5/scale_v)**2
                e_w = (aint(ec1_w/e_thr_w)-aint(ec0_w/e_thr_w))*e_thr_w
                if (a1_w >= agemax) e_w = e_w+(ec1_w-aint(ec1_w/e_thr_w)*e_thr_w)
                if (e_w > 0d0) then
@@ -873,7 +877,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
                      ! crossed before this step and the last one crossed in this step (up to agemax when the
                      ! remainder is flushed); stateless, from the same tables as the packets.
                      zz_w = metallicities(1)/solar_abundances(1)
-                     wfac_w = msp0(ind_part(j))*(1d5/scale_v)**2
+                     wfac_w = f_ewind*msp0(ind_part(j))*(1d5/scale_v)**2
                      age_lo_w = 0d0
                      if (aint(ec0_w/e_thr_w) > 0d0) age_lo_w = wind_age_at_energy(aint(ec0_w/e_thr_w)*e_thr_w/wfac_w, zz_w, 0d0, a0_w)
                      if (a1_w >= agemax) then
@@ -883,7 +887,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
                      endif
                   endif
                   ! wind_momentum: momentum of the wind in that age interval, scaled by msp0 like the energy
-                  if (wind_momentum) WINDinfo_p(WINDinfo_n) = msp0(ind_part(j))*(1d5/scale_v) &
+                  if (wind_momentum) WINDinfo_p(WINDinfo_n) = f_ewind*msp0(ind_part(j))*(1d5/scale_v) &
                      & *max(wind_cum_mass(age_hi_w, zz_w, 3)-wind_cum_mass(age_lo_w, zz_w, 3), 0d0)
                   if (wb_star) then
                      ! wind_ejecta_sphere: wind mass of the interval. Birth mass mp0: the mass loss is not scaled by msp0.
