@@ -136,8 +136,20 @@ contains
       end do
       age = 0.5d0*(lo+hi)
    end function wind_age_at_energy
+  function mu_wind_ejecta()
+    use amr_parameters, only: T_wind_ejecta
+    real(dp)::mu_wind_ejecta
+    ! Mean molecular weight that turns T_wind_ejecta into T/mu: ionized gas (0.6) at 1e4 K and above, neutral atomic
+    ! gas with X = 0.76 (1/(X + Y/4) = 1.22) below, so that the default 10 K of f_ewind = 0 is 10 K.
+    if(T_wind_ejecta>=1d4)then
+       mu_wind_ejecta=0.6d0
+    else
+       mu_wind_ejecta=1d0/(0.76d0+0.24d0/4d0)
+    endif
+  end function mu_wind_ejecta
 end module wind_batch
 subroutine thermal_feedback(ilevel)
+  use wind_batch, only: mu_wind_ejecta
   use pm_commons
   use amr_commons
   use hydro_commons
@@ -413,7 +425,7 @@ subroutine thermal_feedback(ilevel)
            if(wind_ejecta_sphere)then
               ! T_wind_ejecta: the wind mass carries the thermal energy of ionized gas (mu = 0.6) at that temperature
               ! (P/rho = T/mu/scale_T2 in code units), so that it does not arrive cold in an evacuated sphere
-              ej_glob(6,:)=ej_glob(6,:)+ej_glob(1,:)*T_wind_ejecta/0.6d0/scale_T2/(gamma-1d0)
+              ej_glob(6,:)=ej_glob(6,:)+ej_glob(1,:)*T_wind_ejecta/mu_wind_ejecta()/scale_T2/(gamma-1d0)
               ej_glob(6,:)=ej_glob(6,:)*sn_scale_ene
               call deposit_sn_reservoir(pos_glob,E0_glob,choices,coolstop=.false.,ejecta=ej_glob,kick=p_glob,kick_vmax=vw_glob)
               deallocate(ej_glob)
@@ -473,7 +485,7 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
   use random
   use chemical_yields
   use sf_log, only: sf_log_write_time, sf_log_opened
-  use wind_batch, only: wind_cum_energy, wind_cum_mass, wind_age_at_energy
+  use wind_batch, only: wind_cum_energy, wind_cum_mass, wind_age_at_energy, mu_wind_ejecta
   use cooling_module, only: Y
   use constants, only: M_sun, Myr2sec, Gyr2sec, pc2cm
   implicit none
@@ -930,6 +942,9 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,ok3)
             if (metal .and. Mej_sn > 0d0) ej_metal(j) = min(dMz_sn/Mej_sn, 1d0)*ej_mass(j)
             mp(ind_part(j)) = mp(ind_part(j)) - ej_mass(j)
          endif
+         ! f_ewind = 0: the wind mass of this step carries the thermal energy of T_wind_ejecta (default 10 K in this
+         ! case, mu of neutral atomic gas) so that it does not enter the host cell with zero internal energy
+         if (f_ewind == 0d0) dE_winds = Mej_winds*T_wind_ejecta/mu_wind_ejecta()/scale_T2/(gamma-1d0)
          ethermal(j) = (f_esn * ethermal(j) + dE_winds)/vol_loc(j)
          !ethermal(j)=ethermal(j)+mejecta*ESN/vol_loc(j)
          mp(ind_part(j))=mp(ind_part(j))-mejecta

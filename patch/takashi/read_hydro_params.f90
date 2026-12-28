@@ -623,9 +623,12 @@ subroutine read_hydro_params(nml_ok)
     if(myid==1)write(*,*)'f_ewind must not be negative'
     nml_ok=.false.
   endif
-  if(T_wind_ejecta<0d0)then
-    if(myid==1)write(*,*)'T_wind_ejecta must not be negative'
-    nml_ok=.false.
+  if(T_wind_ejecta<0d0)then ! not given: the default depends on f_ewind
+    if(f_ewind>0d0)then
+      T_wind_ejecta=1d4
+    else
+      T_wind_ejecta=1d1
+    endif
   endif
   if(wind_momentum.and.E_wind_batch<=0d0)then
     if(myid==1)write(*,*)'wind_momentum requires E_wind_batch > 0 (the momentum leaves with the packets)'

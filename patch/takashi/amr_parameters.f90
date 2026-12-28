@@ -356,7 +356,10 @@ module amr_parameters
   ! with the thermal energy of ionized gas (mu = 0.6) at this temperature. Without it the wind mass arrives cold:
   ! in an evacuated sphere (wind mass >> gas mass) the temperature collapses and the thermal energy is lost in the
   ! kinetic energy (ks M5e10 job 365705: 'invalid dual energy for pressure rescue' at level 24).
-  real(dp) :: T_wind_ejecta = 1d4  ! [K]; 0: wind mass without thermal energy
+  ! 2026-12-28: with f_ewind = 0 (no packets) the wind mass enters the host cell step by step with the thermal energy
+  ! of this temperature instead of none. mu is 0.6 for T_wind_ejecta >= 1e4 K and 1.22 (neutral atomic) below. Negative (default): 1e4 K if f_ewind > 0, 10 K if
+  ! f_ewind = 0 (set in read_hydro_params).
+  real(dp) :: T_wind_ejecta = -1d0  ! [K]; <0: 1e4 K (f_ewind > 0) or 10 K (f_ewind = 0); 0: wind mass without thermal energy
   real(dp) :: fcool_stop = -1d0    ! >0: cooling is disabled for fcool_stop x sound-crossing time after a SN (needs a free passive scalar: ivar_coolstop=nvar)
   integer  :: ivar_coolstop = -1   ! index of the cooling-stop timer scalar (set in read_hydro_params when fcool_stop>0)
   ! FG sink / BH (sink_particle_fg.f90, &SINK_PARAMS, only with sf_fg; merge_ks 2026-11-13)
