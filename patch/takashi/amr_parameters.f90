@@ -359,6 +359,9 @@ module amr_parameters
   ! 2026-12-28: with f_ewind = 0 (no packets) the wind mass enters the host cell step by step with the thermal energy
   ! of this temperature instead of none. mu is 0.6 for T_wind_ejecta >= 1e4 K and 1.22 (neutral atomic) below. Negative (default): 1e4 K if f_ewind > 0, 10 K if
   ! f_ewind = 0 (set in read_hydro_params).
+  ! T_sn_ejecta (2026-12-28): with f_esn = 0 the SN ejecta (CC and Ia) enter the host cell step by step; they carry the
+  ! thermal energy of this temperature (mu as for T_wind_ejecta) instead of none. Not used when f_esn > 0.
+  real(dp) :: T_sn_ejecta = 1d1  ! [K]; 0: SN ejecta mass without thermal energy (f_esn = 0 only)
   real(dp) :: T_wind_ejecta = -1d0  ! [K]; <0: 1e4 K (f_ewind > 0) or 10 K (f_ewind = 0); 0: wind mass without thermal energy
   real(dp) :: fcool_stop = -1d0    ! >0: cooling is disabled for fcool_stop x sound-crossing time after a SN (needs a free passive scalar: ivar_coolstop=nvar)
   integer  :: ivar_coolstop = -1   ! index of the cooling-stop timer scalar (set in read_hydro_params when fcool_stop>0)

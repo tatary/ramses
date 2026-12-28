@@ -95,7 +95,7 @@ subroutine read_hydro_params(nml_ok)
   & ,ir_feedback,ir_eff,t_diss,t_sne,mass_star_max,mass_sne_min &
   & ,f_esn_loop &
   & ,pop3_ESN,SN_reservoir,SN_radius_search,Ncell_SN_max,fcool_stop &  ! FG feedback (merge_ks)
-  & ,E_wind_batch,Ncell_wind,SN_dT_max,Ncell_SN_dT,SN_ejecta_sphere,wind_ejecta_sphere,wind_momentum,T_wind_ejecta
+  & ,E_wind_batch,Ncell_wind,SN_dT_max,Ncell_SN_dT,SN_ejecta_sphere,wind_ejecta_sphere,wind_momentum,T_wind_ejecta,T_sn_ejecta
 
   ! Cooling / basic chemistry parameters
   namelist/cooling_params/cooling,metal,isothermal,haardt_madau,J21 &
@@ -621,6 +621,10 @@ subroutine read_hydro_params(nml_ok)
   endif
   if(f_ewind<0d0)then
     if(myid==1)write(*,*)'f_ewind must not be negative'
+    nml_ok=.false.
+  endif
+  if(T_sn_ejecta<0d0)then
+    if(myid==1)write(*,*)'T_sn_ejecta must not be negative'
     nml_ok=.false.
   endif
   if(T_wind_ejecta<0d0)then ! not given: the default depends on f_ewind
