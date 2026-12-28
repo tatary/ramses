@@ -101,6 +101,7 @@ sf_log_properties = .true.
 
 &FEEDBACK_PARAMS
 f_esn = 1.0
+f_ewind = 1.0                   ! factor on the energy and momentum of the stellar winds (0: winds return mass and metals only, no packets; 2026-12-28)
 eta_sn = 0.1                    ! dummy
 t_sne  = 10.0                   ! dummy
 yield  = 0.1                    ! dummy
