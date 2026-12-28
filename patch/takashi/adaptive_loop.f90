@@ -6,6 +6,7 @@ subroutine adaptive_loop
   use cooling_module
 #ifdef RT
   use rt_hydro_commons
+  use rt_cooling_module, only: cool_diag_report
 #endif
 #if USE_TURB==1
   use turb_commons
@@ -227,6 +228,10 @@ subroutine adaptive_loop
         call writemem(real_mem_tot)
         write(*,*)'Total running time:', NINT((tt2-tstart)*100.0)*0.01,'s'
       endif
+#ifdef RT
+      ! timer_sf_wait: cells that needed many cooling substeps in this coarse step (rt_cooling_module.f90)
+      if(timer_sf_wait)call cool_diag_report
+#endif
       if(timer_ranks_every>0)then
         if(mod(nstep_coarse,timer_ranks_every)==0)then
           call timer_ranks_filename(nstep_coarse,timer_ranks_file)

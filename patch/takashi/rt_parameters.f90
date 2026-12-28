@@ -182,6 +182,22 @@ module rt_parameters
   ! timer_sf_wait: largest and summed number of iterations of the cooling loop (per vector of cells) since the last
   ! call of sf_wait_diag (update_time.f90); reset there
   integer*8::sfw_cool_loopmax=0,sfw_cool_loopsum=0
+  ! timer_sf_wait (2026-12-27): which cells need many substeps in rt_solve_cooling, and which timestep test keeps their
+  ! substep short (docs/cool_stiff_diag.md). Filled in rt_solve_cooling, one column per thread; written and reset once
+  ! per coarse step by cool_diag_report (rt_cooling_module.f90) to cool_stiff_<job>.dat. Results are not changed.
+  ! Categories of the timestep tests (cdg_ncat): 1..nGroups photon density of the group, nGroups+1..2 nGroups its flux,
+  ! then T, xH2, xHI, xHII, He (any species), n_e.
+  integer,parameter::cdg_ncat=2*nGroups+6
+  integer,parameter::cdg_nbin=20                 ! bins of the substeps of one cell in one call: [2^(b-1), 2^b)
+  integer,parameter::cdg_nstiff=64               ! a cell with at least this many substeps in one call is 'stiff'
+  integer,parameter::cdg_nrec=18+2*nIons+4*nGroups+2*cdg_ncat   ! length of the record of one cell
+  integer*8,dimension(:,:),allocatable::cdg_hist_n,cdg_hist_s   ! (bin,thread): cells, their substeps
+  integer*8,dimension(:,:),allocatable::cdg_lim,cdg_rej         ! (category,thread), stiff cells: accepted substeps
+                                                                ! held by the test / substeps rejected by it
+  integer*8,dimension(:,:),allocatable::cdg_cnt                 ! (1:3,thread), stiff cells: cells, substeps, accepted
+                                                                ! substeps after which the substep was doubled
+  real(dp),dimension(:,:),allocatable::cdg_rec                  ! (1:cdg_nrec,thread): cell with the most substeps
+  integer,dimension(:),allocatable::cdg_new                     ! (thread): its index in the vector if set by the last call
   integer*8,dimension(20)::loopCodes=0
 
   ! SED statistics: Radiation emitted, total, last coarse step [#photons/10^50]-----------

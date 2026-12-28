@@ -19,7 +19,8 @@ module rt_cooling_module
     , signc, sigec, PHrate, Eprim_avg, UVrates, rt_isIR, kappaAbs, kappaSc &
     , is_kIR_T, iIR, rt_isIRtrap, iIRtrapVar, rt_pressBoost         &
     , rt_isoPress, rt_T_rad, rt_vc, iPEH_group                     &
-    , init_cloudy_metal_cooling, Zsol_cloudy_factor, rt_isIR_alt
+    , init_cloudy_metal_cooling, Zsol_cloudy_factor, rt_isIR_alt     &
+    , cool_diag_init, cool_diag_new, cool_diag_where, cool_diag_report
 
   ! NOTE: T2=T/mu
   ! Np = photon density, Fp = photon flux,
@@ -202,6 +203,7 @@ CONTAINS
 ! We use a slightly modified method of Anninos et al. (1997).
 !-------------------------------------------------------------------------
     use amr_commons
+!$  use omp_lib
     implicit none
     real(dp),dimension(1:nvector):: T2
     real(dp),dimension(1:nIons, 1:nvector):: xion
@@ -237,6 +239,16 @@ CONTAINS
     real(dp),dimension(1:nGroups) :: group_egy_ratio, group_egy_erg
 
     integer,save :: ifirst = 0 !TO ADDED (for prcedures at first call)
+    ! cool_diag (timer_sf_wait; rt_parameters.f90): per cell of this call
+    logical::ldiag
+    integer::klim, kc_H, tid, ib, imx
+    integer,dimension(1:nvector):: cd_nsub, cd_ndbl
+    integer,dimension(1:cdg_ncat,1:nvector):: cd_lim, cd_rej
+    real(dp),dimension(1:nvector):: cd_ddtmin, cd_T20
+    real(dp),dimension(1:nIons,1:nvector):: cd_x0
+    real(dp),dimension(1:nGroups,1:nvector):: cd_Np0, cd_f0
+    integer,parameter::kc_T=2*nGroups+1, kc_H2=2*nGroups+2, kc_HI=2*nGroups+3, kc_HII=2*nGroups+4 &
+      , kc_He=2*nGroups+5, kc_ne=2*nGroups+6
     !------------------------------------------------
     ! print info at first call (KS ADDED)
     !------------------------------------------------
@@ -319,6 +331,19 @@ CONTAINS
       endif
     end do
 
+    ldiag = allocated(cdg_rec)
+    klim = 0 ; kc_H = kc_HI
+    if(ldiag) then           ! state at the start of the call (after the legalisation above)
+      do i=1,ncell
+        cd_nsub(i)=0 ; cd_ndbl(i)=0 ; cd_lim(:,i)=0 ; cd_rej(:,i)=0
+        cd_ddtmin(i)=dt ; cd_T20(i)=T2(i) ; cd_x0(:,i)=xion(:,i)
+        cd_Np0(:,i)=Np(:,i)
+        do ig=1,nGroups
+          cd_f0(ig,i)=sqrt(sum(Fp(:,ig,i)**2))/(rt_c_cgs*Np(ig,i))
+        end do
+      end do
+    endif
+
     ! Loop until all cells have tleft=0
     ! **********************************************
     nAct=nCell                                      ! Currently active cells
@@ -338,6 +363,19 @@ CONTAINS
             ,ddt(i), nH(i), T2(i),  xion(:,i),  Np(:,i)  &
             ,Fp(:,:,i),  p_gas(:,i)                      &
             ,dT2, dXion, dNp, dFp, dp_gas, code)
+        endif
+        if(ldiag) then
+          cd_nsub(i)=cd_nsub(i)+1
+          if(.not. dt_ok) then
+            if(klim.gt.0) cd_rej(klim,i)=cd_rej(klim,i)+1
+          else
+            cd_ddtmin(i)=min(cd_ddtmin(i),ddt(i))
+            if(dt_rec.gt.ddt(i)) then
+              cd_ndbl(i)=cd_ndbl(i)+1
+            else if(klim.gt.0) then
+              cd_lim(klim,i)=cd_lim(klim,i)+1
+            endif
+          endif
         endif
         if(.not. dt_ok) then
           ddt(i)=ddt(i)/2.                    ! Try again with smaller dt
@@ -373,6 +411,45 @@ CONTAINS
     sfw_cool_loopmax=max(sfw_cool_loopmax,loopcnt)
 !$omp atomic update
     sfw_cool_loopsum=sfw_cool_loopsum+loopcnt
+    if(ldiag) then
+      tid=0
+!$    tid=omp_get_thread_num()
+      imx=1
+      do i=1,ncell
+        ib=min(bit_size(cd_nsub(i))-leadz(cd_nsub(i)),cdg_nbin)
+        cdg_hist_n(ib,tid)=cdg_hist_n(ib,tid)+1
+        cdg_hist_s(ib,tid)=cdg_hist_s(ib,tid)+cd_nsub(i)
+        if(cd_nsub(i).ge.cdg_nstiff) then
+          cdg_cnt(1,tid)=cdg_cnt(1,tid)+1
+          cdg_cnt(2,tid)=cdg_cnt(2,tid)+cd_nsub(i)
+          cdg_cnt(3,tid)=cdg_cnt(3,tid)+cd_ndbl(i)
+          cdg_lim(:,tid)=cdg_lim(:,tid)+cd_lim(:,i)
+          cdg_rej(:,tid)=cdg_rej(:,tid)+cd_rej(:,i)
+        endif
+        if(cd_nsub(i).gt.cd_nsub(imx)) imx=i
+      end do
+      cdg_new(tid)=0
+      if(dble(cd_nsub(imx)).gt.cdg_rec(1,tid)) then
+        cdg_new(tid)=imx
+        i=imx
+        cdg_rec(1,tid)=dble(cd_nsub(i)) ; cdg_rec(2,tid)=dble(cd_ndbl(i))
+        cdg_rec(3,tid)=dt ; cdg_rec(4,tid)=cd_ddtmin(i)
+        cdg_rec(5,tid)=nH(i) ; cdg_rec(6,tid)=Zsolar(i)
+        cdg_rec(7,tid)=cd_T20(i) ; cdg_rec(8,tid)=T2(i)
+        cdg_rec(9,tid)=merge(1d0,0d0,c_switch(i)) ; cdg_rec(10,tid)=dx_SS_loc
+        ib=10
+        cdg_rec(ib+1:ib+nIons,tid)=cd_x0(:,i)       ; ib=ib+nIons
+        cdg_rec(ib+1:ib+nIons,tid)=xion(:,i)        ; ib=ib+nIons
+        cdg_rec(ib+1:ib+nGroups,tid)=cd_Np0(:,i)    ; ib=ib+nGroups
+        cdg_rec(ib+1:ib+nGroups,tid)=Np(:,i)        ; ib=ib+nGroups
+        cdg_rec(ib+1:ib+nGroups,tid)=cd_f0(:,i)     ; ib=ib+nGroups
+        cdg_rec(ib+1:ib+nGroups,tid)=dNpdt(:,i)     ; ib=ib+nGroups
+        cdg_rec(ib+1:ib+cdg_ncat,tid)=dble(cd_lim(:,i)) ; ib=ib+cdg_ncat
+        cdg_rec(ib+1:ib+cdg_ncat,tid)=dble(cd_rej(:,i)) ; ib=ib+cdg_ncat
+        cdg_rec(ib+1:ib+4,tid)=0d0                  ! level, x, y, z: cool_diag_where
+        cdg_rec(ib+5,tid)=dble(nstep) ; cdg_rec(ib+6,tid)=dble(myid)
+      endif
+    endif
   contains
 
     !XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
@@ -414,6 +491,7 @@ CONTAINS
       real(dp):: Np_fl   ! floor of the photon density in the subcycle test (Np_MIN, + rt_Np_floor*nH for EUV)
       real(dp):: mu, TK, nHe, ne, neInit, Hrate
       real(dp):: f_ne_H, f_ne_He   ! |dx| -> |dne|/ne conversion (TO ADDED)
+      real(dp),dimension(3):: dg   ! cool_diag: the H2, HI, HII timestep tests separately
       real(dp):: xHI,dxHI, xH2,dXH2, xHeI,dxHeI
       real(dp):: Crate, dCdT2, X_nHkb, rate, dRate, cr, de
       real(dp):: photoRate, metal_tot, metal_prime, ss_factor, f_dust
@@ -445,6 +523,7 @@ CONTAINS
       f_shd=1d0; fshg=1d0; xH2_tmp=0d0; de_thin=0d0; xe=0d0; H2chem_hot=.false.
       secion_xe=0d0; Eh_HI=0d0; Eh_HeI=0d0; PhiHI_HI=0d0; PhiHI_HeI=0d0; PhiHeI_HI=0d0; PhiHeI_HeI=0d0
       dt_ok=.false.
+      klim=0
       nHe=0.25*nH(icell)*Y/X  !         Helium number density
       ! U contains the original values, dU the updated ones:
       dT2=T2(icell) ; dXion(:)=xion(:,icell) ; dNp(:)=Np(:,icell)
@@ -694,9 +773,10 @@ CONTAINS
               /(Np(igroup,icell)+Np_fl) * one_over_Np_FRAC
             if(.not.rt_skip_convergence) then
               if(.not. (dUU .le. 1d0)) then
-                code=1 ;   RETURN                        ! ddt(icell) too big
+                code=1 ; klim=igroup ;   RETURN          ! ddt(icell) too big
               endif
             endif
+            if(dUU .gt. fracMax) klim=igroup
             fracMax=MAX(fracMax,dUU)      ! To check if ddt can be increased
 
             ! Flux update without absorption
@@ -720,9 +800,10 @@ CONTAINS
                 / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell))) * one_over_Fp_FRAC
               if(.not.rt_skip_convergence) then
                 if(.not. (dUU .le. 1d0)) then
-                  code=2 ;   RETURN                     ! ddt(icell) too big
+                  code=2 ; klim=nGroups+igroup ;   RETURN ! ddt(icell) too big
                 endif
               endif
+              if(dUU .gt. fracMax) klim=nGroups+igroup
               fracMax=MAX(fracMax,dUU)   ! To check if ddt can be increased
             end do
 
@@ -862,9 +943,10 @@ CONTAINS
               /(Np(igroup,icell)+Np_fl) * one_over_Np_FRAC
             if(.not.rt_skip_convergence) then   ! TO MODIFIED 2026-12-25: rt_skip_convergence here too
               if(.not. (dUU .le. 1d0)) then
-                code=1 ;   RETURN                        ! ddt(icell) too big
+                code=1 ; klim=igroup ;   RETURN          ! ddt(icell) too big
               endif
             endif
+            if(dUU .gt. fracMax) klim=igroup
             fracMax=MAX(fracMax,dUU)      ! To check if ddt can be increased
 
             do idim=1,nDim
@@ -880,9 +962,10 @@ CONTAINS
                 / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell))) * one_over_Fp_FRAC
               if(.not.rt_skip_convergence) then
                 if(.not. (dUU .le. 1d0)) then
-                  code=2 ;   RETURN                     ! ddt(icell) too big
+                  code=2 ; klim=nGroups+igroup ;   RETURN ! ddt(icell) too big
                 endif
               endif
+              if(dUU .gt. fracMax) klim=nGroups+igroup
               fracMax=MAX(fracMax,dUU)   ! To check if ddt can be increased
             end do
 
@@ -1033,8 +1116,9 @@ CONTAINS
         dUU   = MAX(dUU, ABS(dT2-T2(icell))) / (T2(icell)+T_MIN) &
           *one_over_T_FRAC
         if(.not. (dUU .le. 1.)) then                                     ! 10% rule
-          code=3 ; RETURN
+          code=3 ; klim=kc_T ; RETURN
         endif
+        if(dUU .gt. fracMax) klim=kc_T
         fracMax=MAX(fracMax,dUU)
         TK=dT2*mu
       endif
@@ -1241,9 +1325,28 @@ CONTAINS
           * one_over_x_FRAC
       end if
       !----------------------------------------------------------------------
-      if(.not. (dUU .le. 1.)) then
-        code=6 ; RETURN
+      if(ldiag) then
+        ! cool_diag: which of the three tests above is the largest (kc_H; dUU itself is not touched)
+        if(.not. (dUU .le. 1.) .or. dUU .gt. fracMax) then
+          if (relax_x_by_ne) then
+            dg(2) = MIN(ABS(dxHI-xHI)/(xHI+x_FM), ABS(dxHI-xHI)*f_ne_H)
+            dg(3) = MIN(ABS(dXion(ixHII)-xion(ixHII,icell))/(xion(ixHII,icell)+x_FM) &
+              , ABS(dXion(ixHII)-xion(ixHII,icell))*f_ne_H)
+          else
+            dg(2) = ABS((dxHI-xHI)/(xHI+x_FM))
+            dg(3) = ABS(dXion(ixHII)-xion(ixHII,icell))/(xion(ixHII,icell)+x_FM)
+          endif
+          dg(1) = 0d0
+          if(isH2) dg(1) = ABS((dxH2-xH2)/(xH2+x_FM))
+          kc_H = kc_HI
+          if(dg(3) .gt. dg(2)) kc_H = kc_HII
+          if(dg(1) .gt. max(dg(2),dg(3))) kc_H = kc_H2
+        endif
       endif
+      if(.not. (dUU .le. 1.)) then
+        code=6 ; klim=kc_H ; RETURN
+      endif
+      if(dUU .gt. fracMax) klim=kc_H
       fracMax=MAX(fracMax,dUU)
 
       ! HELIUM UPDATE*******************************************************
@@ -1340,8 +1443,9 @@ CONTAINS
             * one_over_x_FRAC
         end if
         if(.not. (dUU .le. 1.)) then
-          code=7 ; RETURN
+          code=7 ; klim=kc_He ; RETURN
         endif
+        if(dUU .gt. fracMax) klim=kc_He
         fracMax=MAX(fracMax,dUU)
       endif !if(isHe) ! END HELIUM UPDATE***********************************
 
@@ -1352,8 +1456,9 @@ CONTAINS
       ! fraction) must be scaled by nH to be dimensionally consistent:
       dUU=ABS((ne-neInit)) / (neInit+x_FM*nH(icell)) * one_over_x_FRAC
       if(.not. (dUU .le. 1.)) then
-        code=8 ; RETURN
+        code=8 ; klim=kc_ne ; RETURN
       endif
+      if(dUU .gt. fracMax) klim=kc_ne
       fracMax=MAX(fracMax,dUU)
 
       if(rt_isTconst)then
@@ -2305,6 +2410,183 @@ CONTAINS
     end select
     if(LW_ss_dust) f = f * comp_Sd(nHI, nH2, dx, Z)
   end function LW_shield_factor
+!XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+! cool_diag (timer_sf_wait, 2026-12-27; docs/cool_stiff_diag.md): cells that need many substeps in rt_solve_cooling.
+! The counters are declared in rt_parameters.f90 and filled at the end of rt_solve_cooling.
+  subroutine cool_diag_init
+    ! allocate the counters, one column per thread; call outside parallel regions (cooling_fine)
+!$  use omp_lib
+    implicit none
+    integer::nthr
+    if(allocated(cdg_rec)) return
+    nthr=1
+!$  nthr=omp_get_max_threads()
+    allocate(cdg_hist_n(cdg_nbin,0:nthr-1),cdg_hist_s(cdg_nbin,0:nthr-1))
+    allocate(cdg_lim(cdg_ncat,0:nthr-1),cdg_rej(cdg_ncat,0:nthr-1),cdg_cnt(3,0:nthr-1))
+    allocate(cdg_rec(cdg_nrec,0:nthr-1),cdg_new(0:nthr-1))
+    cdg_hist_n=0 ; cdg_hist_s=0 ; cdg_lim=0 ; cdg_rej=0 ; cdg_cnt=0 ; cdg_rec=0d0 ; cdg_new=0
+  end subroutine cool_diag_init
+
+  integer function cool_diag_new()
+    ! index in the vector of the cell that the last rt_solve_cooling of this thread recorded (0: none)
+!$  use omp_lib
+    implicit none
+    integer::tid
+    cool_diag_new=0
+    if(.not.allocated(cdg_new)) return
+    tid=0
+!$  tid=omp_get_thread_num()
+    cool_diag_new=cdg_new(tid)
+  end function cool_diag_new
+
+  subroutine cool_diag_where(ilevel,x)
+    ! level and position (code units) of the cell recorded by the last rt_solve_cooling of this thread
+!$  use omp_lib
+    implicit none
+    integer::ilevel,tid,ib
+    real(dp),dimension(1:3)::x
+    tid=0
+!$  tid=omp_get_thread_num()
+    ib=10+2*nIons+4*nGroups+2*cdg_ncat
+    cdg_rec(ib+1,tid)=dble(ilevel)
+    cdg_rec(ib+2:ib+4,tid)=x(1:3)
+  end subroutine cool_diag_where
+
+  subroutine cool_diag_report
+    ! Once per coarse step (adaptive_loop), on all ranks: sum the counters over threads and ranks, collect the
+    ! worst cell of every rank, write cool_stiff_<job>.dat (rank 1) and one line to the standard output; reset.
+    use amr_commons, only: myid, ncpu, nstep, nstep_coarse, aexp
+    use mpi_mod
+    implicit none
+    integer,parameter::ntop=8                       ! cells written per coarse step (worst cell of the ntop worst ranks)
+    integer,parameter::nsum=2*cdg_nbin+2*cdg_ncat+3
+    integer*8,dimension(nsum)::isum,isum_all
+    real(dp),dimension(cdg_nrec)::rec
+    real(dp),dimension(:,:),allocatable::rec_all
+    logical,dimension(:),allocatable::used
+    integer::it,nthr,ib,i,j,k,irank,ktop,lenv,idot,info
+    integer*8::ncell_all,nsub_all,rank_stiff_max
+    real(dp)::fmax
+    character(len=32)::jobid
+    character(len=80)::fname
+    character(len=6),dimension(6),parameter::cname=(/'T     ','xH2   ','xHI   ','xHII  ','He    ','ne    '/)
+    character(len=8)::kname
+    logical,save::opened=.false.
+    integer,save::ilun=-1
+
+    if(.not.allocated(cdg_rec)) return
+    nthr=size(cdg_new)
+    ! threads in order
+    isum=0 ; rec=0d0
+    do it=0,nthr-1
+      isum(1:cdg_nbin)=isum(1:cdg_nbin)+cdg_hist_n(:,it)
+      isum(cdg_nbin+1:2*cdg_nbin)=isum(cdg_nbin+1:2*cdg_nbin)+cdg_hist_s(:,it)
+      ib=2*cdg_nbin
+      isum(ib+1:ib+cdg_ncat)=isum(ib+1:ib+cdg_ncat)+cdg_lim(:,it)
+      isum(ib+cdg_ncat+1:ib+2*cdg_ncat)=isum(ib+cdg_ncat+1:ib+2*cdg_ncat)+cdg_rej(:,it)
+      isum(ib+2*cdg_ncat+1:ib+2*cdg_ncat+3)=isum(ib+2*cdg_ncat+1:ib+2*cdg_ncat+3)+cdg_cnt(:,it)
+      if(cdg_rec(1,it).gt.rec(1)) rec=cdg_rec(:,it)
+    end do
+    ib=10+2*nIons+4*nGroups+2*cdg_ncat
+    rec(ib+6)=dble(myid)
+    rec(ib+7)=dble(isum(2*cdg_nbin+2*cdg_ncat+2))             ! substeps of the stiff cells of this rank
+    rec(ib+8)=dble(sum(isum(cdg_nbin+1:2*cdg_nbin)))          ! all substeps of this rank
+    cdg_hist_n=0 ; cdg_hist_s=0 ; cdg_lim=0 ; cdg_rej=0 ; cdg_cnt=0 ; cdg_rec=0d0 ; cdg_new=0
+
+    allocate(rec_all(cdg_nrec,ncpu))
+#ifndef WITHOUTMPI
+    call MPI_REDUCE(isum,isum_all,nsum,MPI_INTEGER8,MPI_SUM,0,MPI_COMM_WORLD,info)
+    call MPI_GATHER(rec,cdg_nrec,MPI_DOUBLE_PRECISION,rec_all,cdg_nrec,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,info)
+#else
+    isum_all=isum ; rec_all(:,1)=rec
+#endif
+    if(myid/=1)then
+      deallocate(rec_all)
+      return
+    end if
+
+    if(.not.opened)then
+      call get_environment_variable('PBS_JOBID',jobid,lenv)
+      if(lenv<=0)call get_environment_variable('SLURM_JOB_ID',jobid,lenv)
+      if(lenv>0)then
+        idot=index(jobid,'.')
+        if(idot>1)jobid=jobid(1:idot-1)
+        fname='cool_stiff_'//trim(jobid)//'.dat'
+      else
+        fname='cool_stiff.dat'
+      end if
+      open(newunit=ilun,file=fname,form='formatted',position='append')
+      write(ilun,'(a,i0,a,i0,a,i0,a,i0,a,i0)')'# cool_diag: nGroups ',nGroups,' nIons ',nIons,' ncat ',cdg_ncat, &
+        ' nbin ',cdg_nbin,' nstiff ',cdg_nstiff
+      write(ilun,'(a)')'# categories: 1..nGroups Np of the group, nGroups+1..2nGroups Fp of the group, then T xH2 xHI xHII He ne'
+      write(ilun,'(a)')'# S nstep_coarse nstep aexp cells substeps stiff_cells stiff_substeps stiff_doubled'// &
+        ' max_rank_stiff_substeps rank | cells(nbin) | substeps(nbin) | held(ncat) | rejected(ncat)'
+      write(ilun,'(a)')'#   (one cell = one cell in one call; bin b = [2^(b-1),2^b) substeps; stiff = nstiff or more substeps;'
+      write(ilun,'(a)')'#    held / rejected: substeps of the stiff cells accepted without doubling / rejected, by the test)'
+      write(ilun,'(a)')'# C nstep_coarse rank level x y z(code units) nstep substeps doubled dt[s] ddt_min[s] nH[cm-3]'// &
+        ' Zsolar T2_start T2_end[K] cooling_on dx_SS[cm] xion_start(nIons) xion_end(nIons) Np_start(nGroups)'// &
+        ' Np_end(nGroups)[cm-3] reduced_flux_start(nGroups) dNpdt(nGroups)[cm-3 s-1] held(ncat) rejected(ncat)'// &
+        ' rank_stiff_substeps rank_substeps'
+      write(ilun,'(a)')'#   (the cell with the most substeps of the rank in this coarse step; the worst ranks only)'
+      opened=.true.
+    end if
+
+    ib=10+2*nIons+4*nGroups+2*cdg_ncat
+    ncell_all=sum(isum_all(1:cdg_nbin))
+    nsub_all=sum(isum_all(cdg_nbin+1:2*cdg_nbin))
+    irank=1
+    do i=2,ncpu
+      if(rec_all(ib+7,i).gt.rec_all(ib+7,irank)) irank=i
+    end do
+    rank_stiff_max=nint(rec_all(ib+7,irank),kind=8)
+    k=2*cdg_nbin+2*cdg_ncat
+    write(ilun,'(a,2(1x,i0),1x,es14.7,7(1x,i0))',advance='no')'S',nstep_coarse,nstep,aexp,ncell_all,nsub_all, &
+      isum_all(k+1),isum_all(k+2),isum_all(k+3),rank_stiff_max,irank
+    write(ilun,'(a,*(1x,i0))',advance='no')' |',isum_all(1:cdg_nbin)
+    write(ilun,'(a,*(1x,i0))',advance='no')' |',isum_all(cdg_nbin+1:2*cdg_nbin)
+    write(ilun,'(a,*(1x,i0))',advance='no')' |',isum_all(2*cdg_nbin+1:2*cdg_nbin+cdg_ncat)
+    write(ilun,'(a,*(1x,i0))')' |',isum_all(2*cdg_nbin+cdg_ncat+1:2*cdg_nbin+2*cdg_ncat)
+    allocate(used(ncpu))
+    used=.false.
+    ktop=0
+    do j=1,min(ntop,ncpu)
+      i=0 ; fmax=0d0
+      do k=1,ncpu
+        if(.not.used(k) .and. rec_all(1,k).gt.fmax)then
+          fmax=rec_all(1,k) ; i=k
+        end if
+      end do
+      if(i==0)exit
+      used(i)=.true.
+      if(j==1)ktop=i
+      write(ilun,'(a,3(1x,i0),3(1x,es17.10),3(1x,i0),*(1x,es11.4))')'C',nstep_coarse,i,nint(rec_all(ib+1,i)), &
+        rec_all(ib+2:ib+4,i),nint(rec_all(ib+5,i)),nint(rec_all(1,i)),nint(rec_all(2,i)), &
+        rec_all(3:ib,i),rec_all(ib+7:ib+8,i)
+    end do
+    flush(ilun)
+
+    ! one line to the standard output: the test that holds or rejects most substeps of the stiff cells
+    k=1 ; ib=2*cdg_nbin
+    do i=2,cdg_ncat
+      if(isum_all(ib+i)+isum_all(ib+cdg_ncat+i).gt.isum_all(ib+k)+isum_all(ib+cdg_ncat+k)) k=i
+    end do
+    if(k.le.nGroups)then
+      write(kname,'(a,i0)')'Np',k
+    else if(k.le.2*nGroups)then
+      write(kname,'(a,i0)')'Fp',k-nGroups
+    else
+      kname=cname(k-2*nGroups)
+    end if
+    i=2*cdg_nbin+2*cdg_ncat
+    if(ktop>0)then
+      write(*,'(a,i0,a,i0,a,f5.1,a,i0,a,i0,a,a,a,f5.1,a)')' Cool diag: cells with >= ',cdg_nstiff,' substeps: ', &
+        isum_all(i+1),', ',100d0*dble(isum_all(i+2))/dble(max(nsub_all,1_8)),' % of all substeps, max ', &
+        nint(rec_all(1,ktop)),' (rank ',ktop,'), main test ',trim(kname),' (', &
+        100d0*dble(isum_all(ib+k)+isum_all(ib+cdg_ncat+k))/dble(max(isum_all(i+2),1_8)),' % of their substeps)'
+    end if
+    deallocate(rec_all,used)
+  end subroutine cool_diag_report
+
 end module rt_cooling_module
 
 !************************************************************************

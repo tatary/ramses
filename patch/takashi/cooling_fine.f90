@@ -5,6 +5,9 @@ subroutine cooling_fine(ilevel)
 #ifdef grackle
   use grackle_parameters
 #endif
+#ifdef RT
+  use rt_cooling_module, only: cool_diag_init
+#endif
   use mpi_mod
   implicit none
   integer::ilevel
@@ -20,6 +23,9 @@ subroutine cooling_fine(ilevel)
   ! Operator splitting step for cooling source term
   ! by vector sweeps
   ncache=active(ilevel)%ngrid
+#ifdef RT
+  if(timer_sf_wait)call cool_diag_init   ! counters of the stiff cells (rt_cooling_module.f90)
+#endif
 !$omp parallel do private(igrid,ngrid,i,ind_grid) schedule(dynamic,1) if(omp_cooling)
   do igrid=1,ncache,nvector
     ngrid=MIN(nvector,ncache-igrid+1)
@@ -55,6 +61,9 @@ subroutine cooling_fine_part(ilevel,ipart)
   use cooling_module
 #ifdef grackle
   use grackle_parameters
+#endif
+#ifdef RT
+  use rt_cooling_module, only: cool_diag_init
 #endif
   use mpi_mod
   implicit none
@@ -142,6 +151,9 @@ subroutine cooling_fine_part(ilevel,ipart)
   ! Operator splitting step for cooling source term by vector sweeps
   ! (OpenMP: coolfine1 is cell-local, so the sweeps are independent)
   igrid0=igrid
+#ifdef RT
+  if(timer_sf_wait)call cool_diag_init
+#endif
 !$omp parallel do private(igrid,ngrid,i,ind_grid) schedule(dynamic,1) if(omp_cooling)
   do igrid=igrid0,nlist,nvector
     ngrid=MIN(nvector,nlist-igrid+1)
@@ -187,7 +199,8 @@ subroutine coolfine1(ind_grid,ngrid,ilevel)
   use rt_parameters, only: nGroups, iGroups
   use rt_hydro_commons
   use rt_cooling_module, only: rt_solve_cooling,iIR,rt_isIRtrap &
-    ,rt_pressBoost,iIRtrapVar,kappaSc,kappaAbs,is_kIR_T,rt_vc
+    ,rt_pressBoost,iIRtrapVar,kappaSc,kappaAbs,is_kIR_T,rt_vc &
+    ,cool_diag_new,cool_diag_where
   use constants, only: a_r, Myr2sec
 #endif
   use mpi_mod
@@ -211,6 +224,8 @@ subroutine coolfine1(ind_grid,ngrid,ilevel)
   logical,dimension(1:nvector)::cooling_on   ! (also used outside the RT block; was declared inside -> RT=0 build failed)
 #ifdef RT
   integer::ii,ig,iNp,il
+  integer::icdg                      ! cool_diag
+  real(dp),dimension(1:3)::xcdg
   real(kind=8),dimension(1:nvector):: ekk_new,T2_new
   real(dp)::scale_Np,scale_Fp,work,Npc,Npnew, kIR, E_rad, TR
   real(dp),dimension(1:ndim)::Fpnew
@@ -646,6 +661,16 @@ subroutine coolfine1(ind_grid,ngrid,ilevel)
       call rt_solve_cooling(T2_new, xion, Np, Fp, p_gas, dNpdt, dFpdt  &
         , nH, cooling_on, Zsolar, dtcool, aexp_loc,nleaf                   &
         , dx_SS=scale_l*dx_loc)   ! shielding length [cm] = cell size (LW self-shielding)
+      ! cool_diag (timer_sf_wait): level and position of the cell recorded by this call, if any
+      icdg=cool_diag_new()
+      if(icdg>0)then
+        xcdg=0d0
+        do idim=1,ndim
+          xcdg(idim)=(xg(ind_leaf(icdg)-iskip,idim) &
+            +(dble(iand(ishft(ind-1,1-idim),1))-0.5d0)*dx-skip_loc(idim))*scale
+        end do
+        call cool_diag_where(ilevel,xcdg)
+      end if
       delta_T2(1:nleaf) = T2_new(1:nleaf) - T2(1:nleaf)
     endif
 #endif
