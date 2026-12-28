@@ -6,6 +6,7 @@ rt=.true.
 nrestart=-1
 nremap=4
 nsubcycle=1,2,2,2,2,2,2,2,2,2
+dynamic_subcycle=.true.          ! 2026-12-28: 細かい level が短い刻みを要らないときはその段を 1 回で進める (nsubcycle は上限; TODO.md 3e)
 ncontrol=1
 verbose=.false.
 sink=.false.
