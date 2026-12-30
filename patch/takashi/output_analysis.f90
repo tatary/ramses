@@ -2307,6 +2307,16 @@ CONTAINS
     ! Loop over levels
     do ilevel = current_lmax-1, levelmin, -1
 
+      ! TO ADDED 2026-12-30: complete level ilevel+1 on all ranks before it is uploaded. The deposits made in
+      ! virtual cells go to their owners (reverse), then the owners' values go to the virtual copies (fine),
+      ! which the upload reads when the son grid belongs to another rank (two-tier: everywhere across Ls).
+      ! Before, only the reverse update was done, after all uploads: with two_tier_balance the boxes at
+      ! levels <= Ls lost the particles of the finer levels (docs/ugvtk_particles.md).
+      do ivar=1,2
+        call make_virtual_reverse_dp(rhoprt(1,ivar),ilevel+1)
+        call make_virtual_fine_dp(rhoprt(1,ivar),ilevel+1)
+      end do
+
       ! Loop over active grids by vector sweeps
       ncache=active(ilevel)%ngrid
       do igrid=1,ncache,nvector
@@ -2412,10 +2422,10 @@ CONTAINS
     ! cf. rho_fine in rho_fine.f90
     !-----------------------------------------
     ! Loop over levels
-    do ilevel = current_lmax-1, levelmin, -1
-      ! Update boundaries
-      call make_virtual_reverse_dp(rhoprt(1,1),ilevel) !DM density
-      call make_virtual_reverse_dp(rhoprt(1,2),ilevel) !star density
+    ! TO MODIFIED 2026-12-30: the levels above levelmin were completed in the upload loop
+    do ivar=1,2
+      call make_virtual_reverse_dp(rhoprt(1,ivar),levelmin)
+      call make_virtual_fine_dp(rhoprt(1,ivar),levelmin)
     end do
 
 
