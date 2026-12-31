@@ -796,8 +796,11 @@ CONTAINS
 
             do idim=1,nDim
               ! TO MODIFIED 2026-12-10: + rt_Fp_floor*c*Np (0 by default; rt_parameters.f90)
+              ! TO MODIFIED 2026-12-31: + c*rt_Np_floor*nH for the EUV groups (Np_fl-Np_MIN; 0 by default). The floor
+              ! rt_Fp_floor*c*Np vanishes with Np: while a net sink (dNpdt < 0) emptied a cell, the flux test took
+              ! over from the photon density test and halved the step down to 1d-11 s (docs/rt_np_floor.md)
               dUU = ABS(dFp_save(idim,igroup)-Fp(idim,igroup,icell))           &
-                / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell))) * one_over_Fp_FRAC
+                / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell)+rt_c_cgs*(Np_fl-Np_MIN))) * one_over_Fp_FRAC
               if(.not.rt_skip_convergence) then
                 if(.not. (dUU .le. 1d0)) then
                   code=2 ; klim=nGroups+igroup ;   RETURN ! ddt(icell) too big
@@ -958,8 +961,11 @@ CONTAINS
 
             do idim=1,nDim
               ! TO MODIFIED 2026-12-10: + rt_Fp_floor*c*Np (0 by default; rt_parameters.f90)
+              ! TO MODIFIED 2026-12-31: + c*rt_Np_floor*nH for the EUV groups (Np_fl-Np_MIN; 0 by default). The floor
+              ! rt_Fp_floor*c*Np vanishes with Np: while a net sink (dNpdt < 0) emptied a cell, the flux test took
+              ! over from the photon density test and halved the step down to 1d-11 s (docs/rt_np_floor.md)
               dUU = ABS(dFp(idim,igroup)-Fp(idim,igroup,icell))           &
-                / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell))) * one_over_Fp_FRAC
+                / (ABS(Fp(idim,igroup,icell))+(Fp_MIN+rt_Fp_floor*rt_c_cgs*Np(igroup,icell)+rt_c_cgs*(Np_fl-Np_MIN))) * one_over_Fp_FRAC
               if(.not.rt_skip_convergence) then
                 if(.not. (dUU .le. 1d0)) then
                   code=2 ; klim=nGroups+igroup ;   RETURN ! ddt(icell) too big
