@@ -673,10 +673,15 @@ subroutine star_formation_fg(ilevel)
   if (timer_sf_wait) call timer('sf - lists','start')
   ! TO ADDED 2026-11-24 (Ramses-FG 14d37df): SFC markers: the list of active FAM_SFC particles is needed in the cell
   ! loop (store_SFC_candidate drops the cells within SFC_dist_min of an active marker); collective call
+  ! TO ADDED 2026-12-31: one scan of the particle slots for the three lists below (collect_parts_shared, pm_commons)
+  fgscan_lo = FAM_POP3; fgscan_hi = FAM_P3WAIT
+  call collect_parts_by_family(fgscan_lo, fgscan_hi, fgscan_idx, fgscan_n)
+  fgscan_valid = .true.
   if (pop2_SFC_marker) call collect_active_SFC   ! SFC_n_active, SFC_pos_active (pm_commons)
 
   !get list for pre-existing pop3 particles in all cpus (KS ADDED)
   call get_pop3_pos_list()
+  fgscan_valid = .false.
   if (timer_sf_wait) call timer('sf - cells','start')
 
 #if NDIM==3
@@ -2119,7 +2124,7 @@ contains
     integer :: n_p3, k_p3
 
     !get local npop3 and position
-    call collect_parts_by_family(FAM_POP3, FAM_POP3, idx_p3, n_p3)
+    call collect_parts_shared(FAM_POP3, FAM_POP3, idx_p3, n_p3)
     do k_p3=1,n_p3   ! was: do i=1,npartmax
       i=idx_p3(k_p3)
       if( is_pop3(typep(i)) ) then
@@ -2145,7 +2150,7 @@ contains
 
     ! TO ADDED 2026-12-20: markers of the candidates dropped by pop3_MencMBE_min that are not yet due
     if (pop3_MencMBE_min > 0d0 .and. pop3_wait_ff > 0d0) then
-      call collect_parts_by_family(FAM_P3WAIT, FAM_P3WAIT, idx_p3, n_p3)
+      call collect_parts_shared(FAM_P3WAIT, FAM_P3WAIT, idx_p3, n_p3)
       do k_p3=1,n_p3
         i=idx_p3(k_p3)
         if (levelp(i) == 0) cycle   ! free slot
@@ -7316,7 +7321,7 @@ subroutine collect_active_SFC
   !------------------------------------
   !count local SFC particles
   n_loc = 0   !initialization
-  call collect_parts_by_family(FAM_SFC, FAM_SFC, idx_sfc, n_sfc)
+  call collect_parts_shared(FAM_SFC, FAM_SFC, idx_sfc, n_sfc)
   do k_sfc=1,n_sfc   ! was: do i=1,npartmax
     i=idx_sfc(k_sfc)
     if( is_SFC(typep(i)) ) then

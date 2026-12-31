@@ -95,6 +95,11 @@ module pm_commons
   ! time; counted down at every step of nlevelmax); then thermal_feedback removes it. zp = Menc/M_BE of the cloud, mp0 = M_cloud, msp0 = the Pop III mass without
   ! the condition, idp = 0. See docs/pop3_menc_mbe.md.
   integer(1),parameter :: FAM_P3WAIT=10
+  ! TO ADDED 2026-12-31: list of one scan shared by several family lists (collect_parts_shared)
+  integer,allocatable,dimension(:) :: fgscan_idx
+  integer :: fgscan_n = 0
+  integer(1) :: fgscan_lo = 0, fgscan_hi = 0
+  logical :: fgscan_valid = .false.
   integer(1),parameter :: FAM_TRACER_GAS=0
   integer(1),parameter :: FAM_TRACER_DM=-1, FAM_TRACER_STAR=-2, FAM_TRACER_CLOUD=-3, FAM_TRACER_DEBRIS=-4, FAM_TRACER_OTHER=-5
 
@@ -353,5 +358,42 @@ contains
 !$omp end parallel
     deallocate(cnt)
   end subroutine collect_parts_by_family
+  !------------------------------------------------------------------------------------------
+  ! collect_parts_shared (TO ADDED 2026-12-31): the same list as collect_parts_by_family (same
+  ! slots, same order). While fgscan_valid is set, it is picked out of the list fgscan_idx
+  ! (families fgscan_lo..fgscan_hi, made by one scan) instead of scanning the npartmax slots
+  ! again: star_formation_fg needs three lists (SFC markers, Pop III, wait markers) at the
+  ! same point of every finest step, and a scan of 3.2d7 slots costs about 7 ms per rank
+  ! ('sf - lists': 21 ms x 3.3d5 calls = 8% of job 372615 of music_M5e10_in_M1e12).
+  ! The caller sets fgscan_valid only around code that does not create, remove or retype particles.
+  !------------------------------------------------------------------------------------------
+  subroutine collect_parts_shared(fam_lo, fam_hi, idx, n)
+    integer(1), intent(in) :: fam_lo, fam_hi
+    integer, allocatable, dimension(:), intent(inout) :: idx
+    integer, intent(out) :: n
+    integer :: i, k
+
+    if (.not. fgscan_valid .or. fam_lo < fgscan_lo .or. fam_hi > fgscan_hi) then
+      call collect_parts_by_family(fam_lo, fam_hi, idx, n)
+      return
+    end if
+    n = 0
+    do k = 1, fgscan_n
+      i = fgscan_idx(k)
+      if (typep(i)%family >= fam_lo .and. typep(i)%family <= fam_hi) n = n + 1
+    end do
+    if (allocated(idx)) then
+      if (size(idx) < n) deallocate(idx)
+    end if
+    if (.not. allocated(idx)) allocate(idx(1:max(2*n,1024)))
+    n = 0
+    do k = 1, fgscan_n
+      i = fgscan_idx(k)
+      if (typep(i)%family >= fam_lo .and. typep(i)%family <= fam_hi) then
+        n = n + 1
+        idx(n) = i
+      end if
+    end do
+  end subroutine collect_parts_shared
 
 end module pm_commons
