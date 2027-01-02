@@ -60,6 +60,17 @@ module amr_commons
   integer ,dimension(1:MAXLEVEL)::nsub_now=2
   real(dp),dimension(1:MAXLEVEL)::dt_own=0
   integer ,dimension(1:MAXLEVEL)::nstep_level=0 ! steps each level took in the current coarse step (for mus/pt)
+  ! TO ADDED 2027-01-02 (dt limit diagnostic, timer_sf_wait only; docs/dt_limit_diag.md): which condition set the
+  ! time step of each level. Categories: 0 none, 1 free fall, 2 expansion, 3 sink velocity, 4 sink accretion, 5 RT,
+  ! 6 particle velocity, 7 hydro Courant. Counted per coarse step; reset by dt_diag_report.
+  integer,parameter::dtd_ncat=7
+  integer ,dimension(1:MAXLEVEL)::dtd_lastcat=0          ! category of the last newdt_fine of the level
+  integer ,dimension(1:MAXLEVEL)::dtd_n=0                ! steps of the level
+  integer ,dimension(0:dtd_ncat,1:MAXLEVEL)::dtd_bind=0  ! steps that used the level's own limit, by category
+  real(dp),dimension(1:MAXLEVEL)::dtd_min=huge(1.0_dp)   ! shortest of those steps
+  integer ,dimension(1:MAXLEVEL)::dtd_mincat=0,dtd_minstep=0
+  real(dp),dimension(1:12,1:MAXLEVEL)::dtd_cand=0,dtd_cell=0 ! cell of the shortest hydro limit (candidate, recorded)
+  logical ,dimension(1:MAXLEVEL)::dtd_cand_ok=.false.
 
   ! Pointers for each level linked list
   integer,allocatable,dimension(:,:)::headl

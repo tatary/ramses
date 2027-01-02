@@ -232,6 +232,7 @@ subroutine adaptive_loop
       ! timer_sf_wait: cells that needed many cooling substeps in this coarse step (rt_cooling_module.f90)
       if(timer_sf_wait)call cool_diag_report
 #endif
+      if(timer_sf_wait)call dt_diag_report   ! dt limit diagnostic (courant_fine.f90)
       if(timer_ranks_every>0)then
         if(mod(nstep_coarse,timer_ranks_every)==0)then
           call timer_ranks_filename(nstep_coarse,timer_ranks_file)

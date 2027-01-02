@@ -34,6 +34,8 @@ subroutine newdt_fine(ilevel)
   real(dp)::dt_acc_min
   integer::limiting_sink
   logical::highest_level
+  integer::dcat          ! dt limit diagnostic (timer_sf_wait): condition that set dtnew so far
+  real(dp)::dprev
 #ifdef ATON
   real(dp)::aton_time_step,dt_aton
 #endif
@@ -52,6 +54,7 @@ subroutine newdt_fine(ilevel)
 
   ! Maximum time step
   dtnew(ilevel)=boxlen/smallc
+  dcat=0; dprev=dtnew(ilevel)   ! TO ADDED 2027-01-02 (dt limit diagnostic; docs/dt_limit_diag.md)
   if(poisson.and.gravity_type<=0)then
      fourpi=4.0d0*pi
      if(cosmo)fourpi=1.5d0*omega_m*aexp
@@ -62,9 +65,11 @@ subroutine newdt_fine(ilevel)
      end if
      dtnew(ilevel)=MIN(dtnew(ilevel),courant_factor*tff)
   end if
+  if(dtnew(ilevel)<dprev)then; dcat=1; dprev=dtnew(ilevel); end if
   if(cosmo)then
      dtnew(ilevel)=MIN(dtnew(ilevel),0.1d0/hexp)
   end if
+  if(dtnew(ilevel)<dprev)then; dcat=2; dprev=dtnew(ilevel); end if
 
   ! Check sink velocity
   if(sink)then
@@ -90,6 +95,7 @@ subroutine newdt_fine(ilevel)
         dtnew(ilevel)=MIN(dtnew(ilevel),courant_factor*dx_loc/vsink_max)
      endif
   endif
+  if(dtnew(ilevel)<dprev)then; dcat=3; dprev=dtnew(ilevel); end if
 
   ! FG sink (sf_fg, sink_particle_fg.f90): accretion time step c_acc*min(mgas,msink)/mdot of each
   ! sink, evaluated at the highest active level (patch/ks newdt_fine)
@@ -117,6 +123,7 @@ subroutine newdt_fine(ilevel)
         dtnew(ilevel)=MIN(dtnew(ilevel),dt_acc_min)
      end if
   end if
+  if(dtnew(ilevel)<dprev)then; dcat=4; dprev=dtnew(ilevel); end if
   
 #ifdef ATON
   ! Maximum time step for ATON
@@ -132,8 +139,10 @@ subroutine newdt_fine(ilevel)
   ! Maximum time step for radiative transfer
   if(rt_advect)then
      call get_rt_courant_coarse(dt_rt)
+     if(dt_rt/2**(ilevel-levelmin)*rt_nsubcycle<dtnew(ilevel))dcat=5
      dtnew(ilevel) = 0.99999d0 * &
           MIN(dtnew(ilevel), dt_rt/2**(ilevel-levelmin) * rt_nsubcycle)
+     dprev=dtnew(ilevel)
      if(static) RETURN
   endif
 #endif
@@ -203,8 +212,11 @@ subroutine newdt_fine(ilevel)
      dtnew(ilevel)=MIN(dtnew(ilevel),dt_all)
 
   end if
+  if(dtnew(ilevel)<dprev)then; dcat=6; dprev=dtnew(ilevel); end if
 
   if(hydro)call courant_fine(ilevel)
+  if(dtnew(ilevel)<dprev)then; dcat=7; dprev=dtnew(ilevel); end if
+  dtd_lastcat(ilevel)=dcat
 
 111 format('   Entering newdt_fine for level ',I2)
 

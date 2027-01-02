@@ -397,6 +397,21 @@ recursive subroutine amr_step(ilevel,icount)
   if(ilevel>levelmin)then
     dtnew(ilevel)=MIN(dtnew(ilevel-1)/real(nsub_now(ilevel-1)),dtnew(ilevel))
   end if
+  ! TO ADDED 2027-01-02 (dt limit diagnostic, timer_sf_wait only; docs/dt_limit_diag.md): steps of this level, the
+  ! steps that use the level's own limit (not the one handed down from the coarser level) by condition, and the
+  ! shortest of those steps
+  if(timer_sf_wait)then
+    dtd_n(ilevel)=dtd_n(ilevel)+1
+    if(dt_own(ilevel)<=dtnew(ilevel))then
+      dtd_bind(dtd_lastcat(ilevel),ilevel)=dtd_bind(dtd_lastcat(ilevel),ilevel)+1
+      if(dt_own(ilevel)<dtd_min(ilevel))then
+        dtd_min(ilevel)=dt_own(ilevel)
+        dtd_mincat(ilevel)=dtd_lastcat(ilevel)
+        dtd_minstep(ilevel)=nstep
+        if(dtd_lastcat(ilevel)==dtd_ncat.and.dtd_cand_ok(ilevel))dtd_cell(:,ilevel)=dtd_cand(:,ilevel)
+      end if
+    end if
+  end if
 
   ! Set unew equal to uold
   call timer('hydro - set unew','start')
