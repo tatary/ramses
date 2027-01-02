@@ -3594,6 +3594,7 @@ subroutine init_sink_fg
   allocate(rho_gas(1:nsinkmax))
   rho_gas=0.d0
   allocate(c2sink(1:nsinkmax))
+  c2sink=0.d0   ! TO ADDED 2027-01-02: was left unset, so the log and sink_*.csv of a sink's first step held whatever was in memory (denormals -> 'E'-less exponents)
   allocate(weighted_density(1:nsinkmax,1:nlevelmax))
   weighted_density = 0.d0
   allocate(weighted_volume(1:nsinkmax,1:nlevelmax))
